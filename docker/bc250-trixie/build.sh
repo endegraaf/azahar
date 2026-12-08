@@ -109,6 +109,7 @@ fi
     -v "$REPO_ROOT:/src" \
     "${LSFG_MOUNT_ARGS[@]}" \
     -w /src \
+    -e HOME=/tmp \
     -e CCACHE_DIR=/src/.ccache \
     -e QMAKE=/usr/bin/qmake6 \
     -e EXTRA_QT_PLUGINS="waylandcompositor" \
