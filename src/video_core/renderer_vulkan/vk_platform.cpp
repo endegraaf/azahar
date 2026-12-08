@@ -14,7 +14,11 @@
 #define VK_USE_PLATFORM_XLIB_KHR
 #endif
 
+#include <array>
+#include <cstdlib>
+#include <filesystem>
 #include <memory>
+#include <string>
 #include <vector>
 #include <boost/container/static_vector.hpp>
 #include <fmt/format.h>
@@ -285,12 +289,84 @@ vk::InstanceCreateFlags GetInstanceFlags() {
 #endif
 }
 
+#if defined(__linux__) && !defined(ANDROID)
+void ConfigureLsfgEnvironment(Frontend::WindowSystemType window_type) {
+    if (window_type == Frontend::WindowSystemType::Headless ||
+        !Settings::values.use_lsfg.GetValue()) {
+        setenv("DISABLE_LSFGVK", "1", 1);
+        return;
+    }
+
+    // Locate bundled Vulkan implicit layer manifest (AppImage $APPDIR or adjacent to executable)
+    std::filesystem::path layer_dir;
+    if (const char* appdir = std::getenv("APPDIR"); appdir && appdir[0] != '\0') {
+        const auto candidate =
+            std::filesystem::path(appdir) / "usr/share/vulkan/implicit_layer.d";
+        if (std::filesystem::exists(candidate / "VkLayer_LSFGVK_frame_generation.json")) {
+            layer_dir = candidate;
+        }
+    }
+    if (layer_dir.empty()) {
+        std::error_code ec;
+        const auto exe_path = std::filesystem::read_symlink("/proc/self/exe", ec);
+        if (!ec) {
+            const auto candidate =
+                exe_path.parent_path().parent_path() / "share/vulkan/implicit_layer.d";
+            if (std::filesystem::exists(candidate / "VkLayer_LSFGVK_frame_generation.json")) {
+                layer_dir = candidate;
+            }
+        }
+    }
+    if (!layer_dir.empty()) {
+        const std::string dir_str = layer_dir.string();
+        const char* existing = std::getenv("VK_ADD_IMPLICIT_LAYER_PATH");
+        if (!existing || existing[0] == '\0') {
+            setenv("VK_ADD_IMPLICIT_LAYER_PATH", dir_str.c_str(), 1);
+        } else if (std::string_view(existing).find(dir_str) == std::string_view::npos) {
+            const std::string updated = fmt::format("{}:{}", dir_str, existing);
+            setenv("VK_ADD_IMPLICIT_LAYER_PATH", updated.c_str(), 1);
+        }
+    }
+
+    unsetenv("DISABLE_LSFGVK");
+    setenv("LSFGVK_ENV", "1", 1);
+
+    const u32 multiplier = Settings::values.lsfg_multiplier.GetValue() + 2;
+    static constexpr std::array<const char*, 5> flow_scales = {"1.00", "0.85", "0.75", "0.50",
+                                                               "0.25"};
+    const u32 flow_idx = std::min<u32>(Settings::values.lsfg_flow_scale.GetValue(), 4);
+    const char* flow_scale = flow_scales[flow_idx];
+    const bool perf_mode = Settings::values.lsfg_performance_mode.GetValue();
+
+    setenv("LSFGVK_MULTIPLIER", std::to_string(multiplier).c_str(), 1);
+    setenv("LSFGVK_FLOW_SCALE", flow_scale, 1);
+    setenv("LSFGVK_PERFORMANCE_MODE", perf_mode ? "1" : "0", 1);
+    setenv("LSFGVK_PACING_MODE", "vsync", 1);
+
+    const auto& dll_path = Settings::values.lsfg_dll_path.GetValue();
+    if (!dll_path.empty()) {
+        setenv("LSFGVK_DLL_PATH", dll_path.c_str(), 1);
+    } else {
+        unsetenv("LSFGVK_DLL_PATH");
+    }
+
+    LOG_INFO(Render_Vulkan,
+             "LSFG-VK enabled: {}x multiplier, flow_scale={}, perf_mode={}, layer_dir={}",
+             multiplier, flow_scale, perf_mode,
+             layer_dir.empty() ? "(system)" : layer_dir.string());
+}
+#endif
+
 vk::UniqueInstance CreateInstance(const Common::DynamicLibrary& library,
                                   Frontend::WindowSystemType window_type, bool enable_validation,
                                   bool dump_command_buffers) {
     if (!library.IsLoaded()) {
         throw std::runtime_error("Failed to load Vulkan driver library");
     }
+
+#if defined(__linux__) && !defined(ANDROID)
+    ConfigureLsfgEnvironment(window_type);
+#endif
 
     const auto vkGetInstanceProcAddr =
         library.GetSymbol<PFN_vkGetInstanceProcAddr>("vkGetInstanceProcAddr");

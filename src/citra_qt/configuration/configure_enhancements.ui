@@ -488,6 +488,182 @@
     </widget>
    </item>
    <item>
+    <widget class="QGroupBox" name="lsfg_group">
+     <property name="title">
+      <string>Lossless Scaling Frame Generation (LSFG-VK)</string>
+     </property>
+     <layout class="QVBoxLayout" name="verticalLayout_lsfg">
+      <item>
+       <widget class="QCheckBox" name="toggle_lsfg">
+        <property name="toolTip">
+         <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Enables bundled Lossless Scaling Vulkan frame generation (lsfg-vk).&lt;/p&gt;&lt;p&gt;Requires the Vulkan renderer and Lossless Scaling on Steam (switched to the &lt;b&gt;lsfg-vk&lt;/b&gt; beta branch). Automatically skips duplicate frames so 30 FPS 3DS games interpolate cleanly to 60 FPS. Takes effect on next game boot.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+        </property>
+        <property name="text">
+         <string>Enable Lossless Scaling Frame Generation (Vulkan)</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QWidget" name="widget_lsfg_multiplier" native="true">
+        <layout class="QHBoxLayout" name="horizontalLayout_lsfg_mult">
+         <property name="leftMargin">
+          <number>0</number>
+         </property>
+         <property name="topMargin">
+          <number>0</number>
+         </property>
+         <property name="rightMargin">
+          <number>0</number>
+         </property>
+         <property name="bottomMargin">
+          <number>0</number>
+         </property>
+         <item>
+          <widget class="QLabel" name="lsfg_multiplier_label">
+           <property name="text">
+            <string>Frame Multiplier</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QComboBox" name="lsfg_multiplier_combobox">
+           <item>
+            <property name="text">
+             <string>2x (30 → 60 FPS)</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>3x</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>4x</string>
+            </property>
+           </item>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+      <item>
+       <widget class="QWidget" name="widget_lsfg_flow_scale" native="true">
+        <layout class="QHBoxLayout" name="horizontalLayout_lsfg_flow">
+         <property name="leftMargin">
+          <number>0</number>
+         </property>
+         <property name="topMargin">
+          <number>0</number>
+         </property>
+         <property name="rightMargin">
+          <number>0</number>
+         </property>
+         <property name="bottomMargin">
+          <number>0</number>
+         </property>
+         <item>
+          <widget class="QLabel" name="lsfg_flow_scale_label">
+           <property name="text">
+            <string>Flow Scale</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QComboBox" name="lsfg_flow_scale_combobox">
+           <item>
+            <property name="text">
+             <string>100% (Native)</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>85% (Balanced)</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>75% (Fast)</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>50% (Performance)</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>25% (Ultra Fast)</string>
+            </property>
+           </item>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+      <item>
+       <widget class="QCheckBox" name="toggle_lsfg_performance">
+        <property name="toolTip">
+         <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Uses LSFG Performance Mode for lower GPU load at a slight quality tradeoff.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+        </property>
+        <property name="text">
+         <string>Performance Mode</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QWidget" name="widget_lsfg_dll" native="true">
+        <layout class="QHBoxLayout" name="horizontalLayout_lsfg_dll">
+         <property name="leftMargin">
+          <number>0</number>
+         </property>
+         <property name="topMargin">
+          <number>0</number>
+         </property>
+         <property name="rightMargin">
+          <number>0</number>
+         </property>
+         <property name="bottomMargin">
+          <number>0</number>
+         </property>
+         <item>
+          <widget class="QLabel" name="lsfg_dll_label">
+           <property name="text">
+            <string>Lossless DLL</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QLineEdit" name="lsfg_dll_path_edit">
+           <property name="placeholderText">
+            <string>Auto-detect Steam lsfg-vk.dll</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="lsfg_dll_browse_button">
+           <property name="text">
+            <string>Browse...</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLabel" name="lsfg_status_label">
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+        <property name="text">
+         <string/>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
     <spacer name="verticalSpacer">
      <property name="orientation">
       <enum>Qt::Vertical</enum>

@@ -732,6 +732,10 @@ void QtConfig::ReadRendererValues() {
     ReadGlobalSetting(Settings::values.use_vsync);
     ReadGlobalSetting(Settings::values.use_limit_frames_ahead_of_gpu);
     ReadGlobalSetting(Settings::values.use_skip_duplicate_frames);
+    ReadGlobalSetting(Settings::values.use_lsfg);
+    ReadGlobalSetting(Settings::values.lsfg_multiplier);
+    ReadGlobalSetting(Settings::values.lsfg_flow_scale);
+    ReadGlobalSetting(Settings::values.lsfg_performance_mode);
     ReadGlobalSetting(Settings::values.use_display_refresh_rate_detection);
     ReadGlobalSetting(Settings::values.resolution_factor);
     ReadGlobalSetting(Settings::values.antialiasing);
@@ -753,6 +757,7 @@ void QtConfig::ReadRendererValues() {
 
     if (global) {
         ReadBasicSetting(Settings::values.use_shader_jit);
+        ReadBasicSetting(Settings::values.lsfg_dll_path);
     }
 
     qt_config->endGroup();
@@ -1293,6 +1298,10 @@ void QtConfig::SaveRendererValues() {
     WriteGlobalSetting(Settings::values.use_vsync);
     WriteGlobalSetting(Settings::values.use_limit_frames_ahead_of_gpu);
     WriteGlobalSetting(Settings::values.use_skip_duplicate_frames);
+    WriteGlobalSetting(Settings::values.use_lsfg);
+    WriteGlobalSetting(Settings::values.lsfg_multiplier);
+    WriteGlobalSetting(Settings::values.lsfg_flow_scale);
+    WriteGlobalSetting(Settings::values.lsfg_performance_mode);
     WriteGlobalSetting(Settings::values.use_display_refresh_rate_detection);
     WriteGlobalSetting(Settings::values.resolution_factor);
     WriteGlobalSetting(Settings::values.antialiasing);
@@ -1315,6 +1324,7 @@ void QtConfig::SaveRendererValues() {
     if (global) {
         WriteSetting(Settings::QKeys::use_shader_jit, Settings::values.use_shader_jit.GetValue(),
                      true);
+        WriteBasicSetting(Settings::values.lsfg_dll_path);
     }
 
     qt_config->endGroup();

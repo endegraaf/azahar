@@ -574,6 +574,13 @@ struct Values {
     SwitchableSetting<bool> use_limit_frames_ahead_of_gpu{false,
                                                           Keys::use_limit_frames_ahead_of_gpu};
     SwitchableSetting<bool> use_skip_duplicate_frames{false, Keys::use_skip_duplicate_frames};
+    SwitchableSetting<bool> use_lsfg{false, "use_lsfg"};
+    // 0 = 2x, 1 = 3x, 2 = 4x
+    SwitchableSetting<u32, true> lsfg_multiplier{0, 0, 2, "lsfg_multiplier"};
+    // 0 = 100%, 1 = 85%, 2 = 75%, 3 = 50%, 4 = 25%
+    SwitchableSetting<u32, true> lsfg_flow_scale{1, 0, 4, "lsfg_flow_scale"};
+    SwitchableSetting<bool> lsfg_performance_mode{false, "lsfg_performance_mode"};
+    Setting<std::string> lsfg_dll_path{"", "lsfg_dll_path"};
     SwitchableSetting<bool> shaders_accurate_mul{true, Keys::shaders_accurate_mul};
 #ifdef ANDROID // TODO: Fuck this -OS
     SwitchableSetting<bool> use_vsync{false, Keys::use_vsync};

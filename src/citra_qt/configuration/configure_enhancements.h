@@ -36,6 +36,7 @@ public:
 private:
     void updateShaders(Settings::StereoRenderOption stereo_option);
     void updateTextureFilter(int index);
+    void updateLsfgStatus();
 
     std::unique_ptr<Ui::ConfigureEnhancements> ui;
     ConfigurationShared::CheckState linear_filter;
@@ -45,5 +46,7 @@ private:
     ConfigurationShared::CheckState preload_textures;
     ConfigurationShared::CheckState async_custom_loading;
     ConfigurationShared::CheckState disable_right_eye_render;
+    ConfigurationShared::CheckState use_lsfg;
+    ConfigurationShared::CheckState lsfg_performance_mode;
     QColor bg_color;
 };

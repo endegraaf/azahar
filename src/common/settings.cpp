@@ -107,6 +107,10 @@ void LogSettings() {
     log_setting("Renderer_FrameLimit", values.frame_limit.GetValue());
     log_setting("Renderer_VSyncNew", values.use_vsync.GetValue());
     log_setting("Renderer_SkipDuplicateFrames", values.use_skip_duplicate_frames.GetValue());
+    log_setting("Renderer_UseLSFG", values.use_lsfg.GetValue());
+    log_setting("Renderer_LSFGMultiplier", values.lsfg_multiplier.GetValue() + 2);
+    log_setting("Renderer_LSFGFlowScaleIndex", values.lsfg_flow_scale.GetValue());
+    log_setting("Renderer_LSFGPerformanceMode", values.lsfg_performance_mode.GetValue());
     log_setting("Renderer_UseLimitFramesAheadOfGPU",
                 values.use_limit_frames_ahead_of_gpu.GetValue());
     log_setting("Renderer_PostProcessingShader", values.pp_shader_name.GetValue());
@@ -228,6 +232,10 @@ void RestoreGlobalState(bool is_powered_on) {
     values.shaders_accurate_mul.SetGlobal(true);
     values.use_vsync.SetGlobal(true);
     values.use_skip_duplicate_frames.SetGlobal(true);
+    values.use_lsfg.SetGlobal(true);
+    values.lsfg_multiplier.SetGlobal(true);
+    values.lsfg_flow_scale.SetGlobal(true);
+    values.lsfg_performance_mode.SetGlobal(true);
     values.use_limit_frames_ahead_of_gpu.SetGlobal(true);
     values.resolution_factor.SetGlobal(true);
     values.antialiasing.SetGlobal(true);

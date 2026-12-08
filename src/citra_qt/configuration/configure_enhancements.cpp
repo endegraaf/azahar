@@ -3,6 +3,9 @@
 // Refer to the LICENSE.txt file included.
 
 #include <QColorDialog>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QListView>
 #include "citra_qt/configuration/configuration_shared.h"
 #include "citra_qt/configuration/configure_enhancements.h"
@@ -49,9 +52,62 @@ ConfigureEnhancements::ConfigureEnhancements(QWidget* parent)
         if (!ui->toggle_preload_textures->isEnabled())
             ui->toggle_preload_textures->setChecked(false);
     });
+
+#if defined(__linux__) && !defined(ANDROID)
+    connect(ui->lsfg_dll_browse_button, &QPushButton::clicked, this, [this] {
+        const QString start_dir =
+            QDir::homePath() + QStringLiteral("/.local/share/Steam/steamapps/common/Lossless Scaling");
+        const QString path = QFileDialog::getOpenFileName(
+            this, tr("Select Lossless Scaling DLL (lsfg-vk.dll)"),
+            QDir(start_dir).exists() ? start_dir : QDir::homePath(),
+            tr("DLL Files (*.dll);;All Files (*)"));
+        if (!path.isEmpty()) {
+            ui->lsfg_dll_path_edit->setText(path);
+        }
+    });
+    connect(ui->lsfg_dll_path_edit, &QLineEdit::textChanged, this,
+            [this] { updateLsfgStatus(); });
+    updateLsfgStatus();
+#else
+    ui->lsfg_group->setVisible(false);
+#endif
 }
 
 ConfigureEnhancements::~ConfigureEnhancements() = default;
+
+void ConfigureEnhancements::updateLsfgStatus() {
+    const QString custom_path = ui->lsfg_dll_path_edit->text().trimmed();
+    if (!custom_path.isEmpty()) {
+        if (QFileInfo::exists(custom_path)) {
+            ui->lsfg_status_label->setStyleSheet(QStringLiteral("color: #2e8b57;"));
+            ui->lsfg_status_label->setText(tr("Ready: using %1").arg(custom_path));
+        } else {
+            ui->lsfg_status_label->setStyleSheet(QStringLiteral("color: #c86400;"));
+            ui->lsfg_status_label->setText(tr("Warning: selected DLL path does not exist."));
+        }
+        return;
+    }
+
+    const QString home = QDir::homePath();
+    const QStringList candidates = {
+        home + QStringLiteral("/.local/share/Steam/steamapps/common/Lossless Scaling/lsfg-vk.dll"),
+        home + QStringLiteral("/.steam/steam/steamapps/common/Lossless Scaling/lsfg-vk.dll"),
+        home + QStringLiteral(
+                   "/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common/Lossless Scaling/lsfg-vk.dll"),
+    };
+    for (const QString& candidate : candidates) {
+        if (QFileInfo::exists(candidate)) {
+            ui->lsfg_status_label->setStyleSheet(QStringLiteral("color: #2e8b57;"));
+            ui->lsfg_status_label->setText(tr("Ready: auto-detected %1").arg(candidate));
+            return;
+        }
+    }
+
+    ui->lsfg_status_label->setStyleSheet(QStringLiteral("color: #c86400;"));
+    ui->lsfg_status_label->setText(
+        tr("lsfg-vk.dll not found. In Steam, open Lossless Scaling → Properties → Betas → select "
+           "'lsfg-vk', or browse to lsfg-vk.dll above."));
+}
 
 void ConfigureEnhancements::SetConfiguration() {
 
@@ -64,6 +120,14 @@ void ConfigureEnhancements::SetConfiguration() {
                                                &Settings::values.texture_filter);
         ConfigurationShared::SetHighlight(ui->widget_texture_filter,
                                           !Settings::values.texture_filter.UsingGlobal());
+        ConfigurationShared::SetPerGameSetting(ui->lsfg_multiplier_combobox,
+                                               &Settings::values.lsfg_multiplier);
+        ConfigurationShared::SetHighlight(ui->widget_lsfg_multiplier,
+                                          !Settings::values.lsfg_multiplier.UsingGlobal());
+        ConfigurationShared::SetPerGameSetting(ui->lsfg_flow_scale_combobox,
+                                               &Settings::values.lsfg_flow_scale);
+        ConfigurationShared::SetHighlight(ui->widget_lsfg_flow_scale,
+                                          !Settings::values.lsfg_flow_scale.UsingGlobal());
     } else {
         ui->resolution_factor_combobox->setCurrentIndex(
             Settings::values.resolution_factor.GetValue());
@@ -71,6 +135,10 @@ void ConfigureEnhancements::SetConfiguration() {
             static_cast<int>(Settings::values.antialiasing.GetValue()));
         ui->texture_filter_combobox->setCurrentIndex(
             static_cast<int>(Settings::values.texture_filter.GetValue()));
+        ui->lsfg_multiplier_combobox->setCurrentIndex(
+            static_cast<int>(Settings::values.lsfg_multiplier.GetValue()));
+        ui->lsfg_flow_scale_combobox->setCurrentIndex(
+            static_cast<int>(Settings::values.lsfg_flow_scale.GetValue()));
     }
 
     ui->render_3d_combobox->setCurrentIndex(
@@ -87,6 +155,9 @@ void ConfigureEnhancements::SetConfiguration() {
     ui->toggle_preload_textures->setChecked(Settings::values.preload_textures.GetValue());
     ui->toggle_async_custom_loading->setChecked(Settings::values.async_custom_loading.GetValue());
     ui->disable_right_eye_render->setChecked(Settings::values.disable_right_eye_render.GetValue());
+    ui->toggle_lsfg->setChecked(Settings::values.use_lsfg.GetValue());
+    ui->toggle_lsfg_performance->setChecked(Settings::values.lsfg_performance_mode.GetValue());
+    ui->lsfg_dll_path_edit->setText(QString::fromStdString(Settings::values.lsfg_dll_path.GetValue()));
 }
 
 void ConfigureEnhancements::updateShaders(Settings::StereoRenderOption stereo_option) {
@@ -163,6 +234,17 @@ void ConfigureEnhancements::ApplyConfiguration() {
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.disable_right_eye_render,
                                              ui->disable_right_eye_render,
                                              disable_right_eye_render);
+    ConfigurationShared::ApplyPerGameSetting(&Settings::values.use_lsfg, ui->toggle_lsfg,
+                                             use_lsfg);
+    ConfigurationShared::ApplyPerGameSetting(&Settings::values.lsfg_multiplier,
+                                             ui->lsfg_multiplier_combobox);
+    ConfigurationShared::ApplyPerGameSetting(&Settings::values.lsfg_flow_scale,
+                                             ui->lsfg_flow_scale_combobox);
+    ConfigurationShared::ApplyPerGameSetting(&Settings::values.lsfg_performance_mode,
+                                             ui->toggle_lsfg_performance, lsfg_performance_mode);
+    if (Settings::IsConfiguringGlobal()) {
+        Settings::values.lsfg_dll_path = ui->lsfg_dll_path_edit->text().trimmed().toStdString();
+    }
 }
 
 void ConfigureEnhancements::SetupPerGameUI() {
@@ -180,6 +262,11 @@ void ConfigureEnhancements::SetupPerGameUI() {
             Settings::values.async_custom_loading.UsingGlobal());
         ui->disable_right_eye_render->setEnabled(
             Settings::values.disable_right_eye_render.UsingGlobal());
+        ui->toggle_lsfg->setEnabled(Settings::values.use_lsfg.UsingGlobal());
+        ui->widget_lsfg_multiplier->setEnabled(Settings::values.lsfg_multiplier.UsingGlobal());
+        ui->widget_lsfg_flow_scale->setEnabled(Settings::values.lsfg_flow_scale.UsingGlobal());
+        ui->toggle_lsfg_performance->setEnabled(
+            Settings::values.lsfg_performance_mode.UsingGlobal());
         return;
     }
 
@@ -188,6 +275,7 @@ void ConfigureEnhancements::SetupPerGameUI() {
     ui->mono_rendering_eye->setEnabled(false);
 
     ui->widget_shader->setVisible(false);
+    ui->widget_lsfg_dll->setVisible(false);
 
     ConfigurationShared::SetColoredTristate(ui->toggle_linear_filter, Settings::values.filter_mode,
                                             linear_filter);
@@ -205,6 +293,10 @@ void ConfigureEnhancements::SetupPerGameUI() {
     ConfigurationShared::SetColoredTristate(ui->disable_right_eye_render,
                                             Settings::values.disable_right_eye_render,
                                             disable_right_eye_render);
+    ConfigurationShared::SetColoredTristate(ui->toggle_lsfg, Settings::values.use_lsfg, use_lsfg);
+    ConfigurationShared::SetColoredTristate(ui->toggle_lsfg_performance,
+                                            Settings::values.lsfg_performance_mode,
+                                            lsfg_performance_mode);
 
     ConfigurationShared::SetColoredComboBox(
         ui->resolution_factor_combobox, ui->widget_resolution,
@@ -217,4 +309,12 @@ void ConfigureEnhancements::SetupPerGameUI() {
     ConfigurationShared::SetColoredComboBox(
         ui->texture_filter_combobox, ui->widget_texture_filter,
         static_cast<int>(Settings::values.texture_filter.GetValue(true)));
+
+    ConfigurationShared::SetColoredComboBox(
+        ui->lsfg_multiplier_combobox, ui->widget_lsfg_multiplier,
+        static_cast<int>(Settings::values.lsfg_multiplier.GetValue(true)));
+
+    ConfigurationShared::SetColoredComboBox(
+        ui->lsfg_flow_scale_combobox, ui->widget_lsfg_flow_scale,
+        static_cast<int>(Settings::values.lsfg_flow_scale.GetValue(true)));
 }

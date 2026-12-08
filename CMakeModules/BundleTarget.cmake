@@ -139,6 +139,17 @@ if (BUNDLE_TARGET_EXECUTE)
         # appimagetool recommends a PNG/XPM .DirIcon (SVG is discouraged).
         file(COPY_FILE "${source_path}/dist/azahar.png" "${appdir_path}/org.azahar_emu.Azahar.png")
 
+        # Optionally bundle LSFG-VK Vulkan implicit layer when LSFGVK_DIR is set.
+        if (DEFINED ENV{LSFGVK_DIR} AND EXISTS "$ENV{LSFGVK_DIR}/lib/liblsfg-vk-layer.so")
+            message(STATUS "Bundling LSFG-VK Vulkan layer from $ENV{LSFGVK_DIR}")
+            file(MAKE_DIRECTORY "${appdir_path}/usr/lib")
+            file(MAKE_DIRECTORY "${appdir_path}/usr/share/vulkan/implicit_layer.d")
+            file(COPY_FILE "$ENV{LSFGVK_DIR}/lib/liblsfg-vk-layer.so"
+                "${appdir_path}/usr/lib/liblsfg-vk-layer.so")
+            file(COPY_FILE "$ENV{LSFGVK_DIR}/share/vulkan/implicit_layer.d/VkLayer_LSFGVK_frame_generation.json"
+                "${appdir_path}/usr/share/vulkan/implicit_layer.d/VkLayer_LSFGVK_frame_generation.json")
+        endif()
+
         message(STATUS "Creating AppImage for executable ${executable_path}")
         execute_process(COMMAND ${CMAKE_COMMAND} -E env
             "OUTPUT=${bundle_dir}/${executable_name}.AppImage"
