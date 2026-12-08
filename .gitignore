@@ -55,6 +55,8 @@ repo/
 
 # GitHub Actions generated files
 .ccache/
+.lsfg-vk-cache/
+pgo-data/
 node_modules/
 VULKAN_SDK/
 

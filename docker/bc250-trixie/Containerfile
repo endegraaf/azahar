@@ -1,0 +1,53 @@
+FROM docker.io/library/debian:trixie-slim
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    APPIMAGE_EXTRACT_AND_RUN=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    ca-certificates \
+    ccache \
+    clang \
+    cmake \
+    curl \
+    desktop-file-utils \
+    file \
+    git \
+    libasound2-dev \
+    libavcodec-dev \
+    libavfilter-dev \
+    libavformat-dev \
+    libavutil-dev \
+    libgl-dev \
+    libjack-jackd2-dev \
+    libopenal-dev \
+    libpipewire-0.3-dev \
+    libpulse-dev \
+    libsdl2-dev \
+    libsndio-dev \
+    libssl-dev \
+    libswresample-dev \
+    libusb-1.0-0-dev \
+    libwayland-dev \
+    libx11-dev \
+    libxext-dev \
+    libxkbcommon-dev \
+    lld \
+    llvm \
+    ninja-build \
+    patchelf \
+    pkg-config \
+    qmake6 \
+    qt6-base-dev \
+    qt6-base-private-dev \
+    qt6-l10n-tools \
+    qt6-multimedia-dev \
+    qt6-tools-dev \
+    qt6-tools-dev-tools \
+    qt6-wayland \
+    qt6-wayland-dev \
+    xorg-dev \
+    xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src

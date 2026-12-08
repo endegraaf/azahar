@@ -196,6 +196,10 @@ void Swapchain::SetPresentMode() {
     };
 
     present_mode = vk::PresentModeKHR::eFifo;
+    if (Settings::values.use_lsfg.GetValue()) {
+        // LSFG-VK V2 pacing requires FIFO VSync so interpolated frames are not dropped.
+        return;
+    }
     const bool has_immediate = find_mode(vk::PresentModeKHR::eImmediate);
     const bool has_mailbox = find_mode(vk::PresentModeKHR::eMailbox);
     if (!has_immediate && !has_mailbox) {

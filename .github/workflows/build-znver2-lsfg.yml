@@ -1,0 +1,127 @@
+name: Build Azahar Zen 2 + LSFG-VK AppImage
+
+on:
+  push:
+    branches: [ "lsfg-vk-builtin" ]
+    tags: [ "v*-lsfg*" ]
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: "Target CPU microarchitecture"
+        type: choice
+        default: "znver2"
+        options:
+          - znver2
+          - x86-64-v3
+          - generic
+      bundle_lsfg:
+        description: "Bundle LSFG-VK V2 Vulkan implicit layer"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-appimage:
+    runs-on: ubuntu-latest
+    container:
+      image: debian:trixie-slim
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      APPIMAGE_EXTRACT_AND_RUN: "1"
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_SLOPPINESS: time_macros
+      QMAKE: /usr/bin/qmake6
+      EXTRA_QT_PLUGINS: waylandcompositor
+      EXTRA_PLATFORM_PLUGINS: "libqwayland-egl.so;libqwayland-generic.so"
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends \
+            build-essential ca-certificates ccache clang cmake curl \
+            desktop-file-utils file git libasound2-dev libavcodec-dev \
+            libavfilter-dev libavformat-dev libavutil-dev libgl-dev \
+            libjack-jackd2-dev libopenal-dev libpipewire-0.3-dev \
+            libpulse-dev libsdl2-dev libsndio-dev libssl-dev \
+            libswresample-dev libusb-1.0-0-dev libwayland-dev libx11-dev \
+            libxext-dev libxkbcommon-dev lld ninja-build patchelf \
+            pkg-config qmake6 qt6-base-dev qt6-base-private-dev \
+            qt6-l10n-tools qt6-multimedia-dev qt6-tools-dev \
+            qt6-tools-dev-tools qt6-wayland qt6-wayland-dev xorg-dev \
+            xz-utils && rm -rf /var/lib/apt/lists/*
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: azahar-trixie-${{ inputs.arch || 'znver2' }}-${{ github.sha }}
+          restore-keys: |
+            azahar-trixie-${{ inputs.arch || 'znver2' }}-
+
+      - name: Fetch LSFG-VK V2 layer
+        if: ${{ inputs.bundle_lsfg != false }}
+        run: |
+          mkdir -p /tmp/lsfg-vk
+          REL_PATH="$(curl -fsSL https://builds.lsfg-vk.dev/ | grep -m1 'Latest git version' | sed -n 's/.*href="\([^"]*\.tar\.xz\)".*/\1/p')"
+          if [ -z "$REL_PATH" ]; then
+            REL_PATH="$(curl -fsSL https://builds.lsfg-vk.dev/ | grep -m1 'Latest release (' | sed -n 's/.*href="\([^"]*\.tar\.xz\)".*/\1/p')"
+          fi
+          curl -fSL "https://builds.lsfg-vk.dev/${REL_PATH#./}" -o /tmp/lsfg-vk/lsfg-vk.tar.xz
+          tar -xf /tmp/lsfg-vk/lsfg-vk.tar.xz -C /tmp/lsfg-vk
+          chmod 0755 /tmp/lsfg-vk/lib/liblsfg-vk-layer.so
+          echo "LSFGVK_DIR=/tmp/lsfg-vk" >> "$GITHUB_ENV"
+
+      - name: Configure, compile, and bundle AppImage
+        run: |
+          ARCH="${{ inputs.arch || 'znver2' }}"
+          case "$ARCH" in
+            znver2)    ARCH_FLAGS="-march=znver2 -mtune=znver2" ;;
+            x86-64-v3) ARCH_FLAGS="-march=x86-64-v3" ;;
+            generic)   ARCH_FLAGS="" ;;
+            *)         ARCH_FLAGS="-march=${ARCH}" ;;
+          esac
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_C_FLAGS="$ARCH_FLAGS" \
+            -DCMAKE_CXX_FLAGS="$ARCH_FLAGS" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld" \
+            -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld" \
+            -DCMAKE_MODULE_LINKER_FLAGS="-fuse-ld=lld" \
+            -DENABLE_ROOM_STANDALONE=OFF \
+            -DENABLE_DISCORD_RPC=ON \
+            -DENABLE_TESTS=OFF \
+            -DCITRA_WARNINGS_AS_ERRORS=OFF
+          cmake --build build -- -j"$(nproc)"
+          strip -s build/bin/Release/* || true
+          cmake --build build --target bundle
+          SUFFIX="$ARCH"
+          if [ -n "${LSFGVK_DIR:-}" ]; then
+            SUFFIX="${SUFFIX}-lsfg"
+          fi
+          mkdir -p artifacts
+          mv build/bundle/azahar.AppImage "artifacts/azahar-${SUFFIX}.AppImage"
+          ls -lh artifacts/
+          ccache -s
+
+      - name: Upload AppImage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: azahar-${{ inputs.arch || 'znver2' }}-lsfg-appimage
+          path: artifacts/*.AppImage
+
+      - name: Publish Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*.AppImage
