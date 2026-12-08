@@ -129,10 +129,25 @@ RendererVulkan::RendererVulkan(Core::System& system, Pica::PicaCore& pica_,
     CompileShaders();
     BuildLayouts();
     BuildPipelines();
+    ReloadPipeline(Settings::values.render_3d.GetValue());
     if (secondary_window) {
         secondary_present_window_ptr = std::make_unique<PresentWindow>(
             *secondary_window, instance, scheduler, IsLowRefreshRate());
     }
+}
+
+u8 RendererVulkan::GetSampleCount() const {
+    u8 samples = Settings::GetAntiAliasingSampleCount(Settings::values.antialiasing.GetValue());
+    if (samples <= 1) {
+        return 1;
+    }
+    const auto limits = instance.GetPhysicalDevice().getProperties().limits;
+    const vk::SampleCountFlags supported =
+        limits.framebufferColorSampleCounts & limits.framebufferDepthSampleCounts;
+    while (samples > 1 && !(supported & static_cast<vk::SampleCountFlagBits>(samples))) {
+        samples >>= 1;
+    }
+    return samples;
 }
 
 RendererVulkan::~RendererVulkan() {
@@ -296,16 +311,23 @@ void RendererVulkan::LoadFBToScreenInfo(const Pica::FramebufferConfig& framebuff
 
 void RendererVulkan::CompileShaders() {
     const vk::Device device = instance.GetDevice();
-    const std::string_view preamble =
-        instance.IsImageArrayDynamicIndexSupported() ? "#define ARRAY_DYNAMIC_INDEX" : "";
+    const std::string base_preamble =
+        instance.IsImageArrayDynamicIndexSupported() ? "#define ARRAY_DYNAMIC_INDEX\n" : "";
     present_vertex_shader =
         Compile(HostShaders::VULKAN_PRESENT_VERT, vk::ShaderStageFlagBits::eVertex, device);
     present_shaders[0] = Compile(HostShaders::VULKAN_PRESENT_FRAG,
-                                 vk::ShaderStageFlagBits::eFragment, device, preamble);
+                                 vk::ShaderStageFlagBits::eFragment, device, base_preamble);
     present_shaders[1] = Compile(HostShaders::VULKAN_PRESENT_ANAGLYPH_FRAG,
-                                 vk::ShaderStageFlagBits::eFragment, device, preamble);
+                                 vk::ShaderStageFlagBits::eFragment, device, base_preamble);
     present_shaders[2] = Compile(HostShaders::VULKAN_PRESENT_INTERLACED_FRAG,
-                                 vk::ShaderStageFlagBits::eFragment, device, preamble);
+                                 vk::ShaderStageFlagBits::eFragment, device, base_preamble);
+    for (u32 pp_mode = 1; pp_mode <= 6; ++pp_mode) {
+        const std::string pp_preamble =
+            fmt::format("{}#define PP_MODE {}\n", base_preamble, pp_mode);
+        present_shaders[2 + pp_mode] = Compile(HostShaders::VULKAN_PRESENT_FRAG,
+                                               vk::ShaderStageFlagBits::eFragment, device,
+                                               pp_preamble);
+    }
 
     cursor_vertex_shader =
         Compile(HostShaders::VULKAN_CURSOR_VERT, vk::ShaderStageFlagBits::eVertex, device);
@@ -739,9 +761,25 @@ void RendererVulkan::ReloadPipeline(Settings::StereoRenderOption render_3d) {
         current_pipeline = 2;
         draw_info.reverse_interlaced = render_3d == Settings::StereoRenderOption::ReverseInterlaced;
         break;
-    default:
-        current_pipeline = 0;
+    default: {
+        const auto& shader = Settings::values.pp_shader_name.GetValue();
+        if (shader == "FXAA (builtin)") {
+            current_pipeline = 3;
+        } else if (shader == "AMD CAS (builtin)") {
+            current_pipeline = 4;
+        } else if (shader == "FXAA + AMD CAS (builtin)") {
+            current_pipeline = 5;
+        } else if (shader == "AMD FSR 1.0 (builtin)") {
+            current_pipeline = 6;
+        } else if (shader == "3DS LCD Grid (builtin)") {
+            current_pipeline = 7;
+        } else if (shader == "3DS Color Correction (builtin)") {
+            current_pipeline = 8;
+        } else {
+            current_pipeline = 0;
+        }
         break;
+    }
     }
 }
 

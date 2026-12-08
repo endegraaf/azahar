@@ -67,7 +67,7 @@ static_assert(sizeof(PresentUniformData) == 112,
               "PresentUniformData does not structure in shader!");
 
 class RendererVulkan : public VideoCore::RendererBase {
-    static constexpr std::size_t PRESENT_PIPELINES = 3;
+    static constexpr std::size_t PRESENT_PIPELINES = 9;
 
 public:
     explicit RendererVulkan(Core::System& system, Pica::PicaCore& pica, Frontend::EmuWindow& window,
@@ -77,6 +77,8 @@ public:
     [[nodiscard]] VideoCore::RasterizerInterface* Rasterizer() override {
         return &rasterizer;
     }
+
+    [[nodiscard]] u8 GetSampleCount() const override;
 
     void NotifySurfaceChanged(bool second) override;
 

@@ -68,7 +68,7 @@ public:
     u32 GetResolutionScaleFactor();
 
     /// Returns the MSAA sample count
-    u8 GetSampleCount() const;
+    [[nodiscard]] virtual u8 GetSampleCount() const;
 
     /// Updates the framebuffer layout of the contained render window handle.
     void UpdateCurrentFramebufferLayout(bool is_portrait_mode = {});

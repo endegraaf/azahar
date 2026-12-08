@@ -27,13 +27,12 @@ ConfigureEnhancements::ConfigureEnhancements(QWidget* parent)
     ui->resolution_factor_combobox->setEnabled(hardware_graphics);
     ui->antialiasing_combobox->setEnabled(hardware_graphics);
 
-    // TODO(wunk): MSAA requires GPU capabilities to be understood at config-time before the backend
-    // has actually been created. Disable all UI MSAA options until this feature is available.
-    // Hide all AntiAliasing options that involve MSAA.
+    // Hide MSAAx16 (exceeds hardware color+depth MSAA limit on virtually all consumer GPUs).
+    // Hardware Vulkan MSAA 2x/4x/8x is safely clamped at runtime to GPU capabilities.
     QListView* combobox_view = qobject_cast<QListView*>(ui->antialiasing_combobox->view());
     for (int item_index = 0; item_index < ui->antialiasing_combobox->count(); ++item_index) {
         if (Settings::GetAntiAliasingSampleCount(
-                static_cast<Settings::AntiAliasingMethod>(item_index)) > 1) {
+                static_cast<Settings::AntiAliasingMethod>(item_index)) > 8) {
             combobox_view->setRowHidden(item_index, true);
             ui->antialiasing_combobox->setItemData(item_index, 0, Qt::UserRole - 1);
         }
@@ -179,9 +178,26 @@ void ConfigureEnhancements::updateShaders(Settings::StereoRenderOption stereo_op
     } else {
         ui->shader_combobox->addItem(QStringLiteral("None (builtin)"));
         current_shader = Settings::values.pp_shader_name.GetValue();
+
+        static const QStringList builtin_vk_shaders = {
+            QStringLiteral("FXAA (builtin)"),
+            QStringLiteral("AMD CAS (builtin)"),
+            QStringLiteral("FXAA + AMD CAS (builtin)"),
+            QStringLiteral("AMD FSR 1.0 (builtin)"),
+            QStringLiteral("3DS LCD Grid (builtin)"),
+            QStringLiteral("3DS Color Correction (builtin)"),
+        };
+        for (const QString& shader : builtin_vk_shaders) {
+            ui->shader_combobox->addItem(shader);
+            if (current_shader == shader.toStdString()) {
+                ui->shader_combobox->setCurrentIndex(ui->shader_combobox->count() - 1);
+            }
+        }
     }
 
-    ui->shader_combobox->setCurrentIndex(0);
+    if (ui->shader_combobox->currentIndex() < 0) {
+        ui->shader_combobox->setCurrentIndex(0);
+    }
 
 #ifdef ENABLE_OPENGL
     for (const auto& shader : OpenGL::GetPostProcessingShaderList(
@@ -208,10 +224,12 @@ void ConfigureEnhancements::ApplyConfiguration() {
     Settings::values.factor_3d = ui->factor_3d->value();
     Settings::values.mono_render_option =
         static_cast<Settings::MonoRenderOption>(ui->mono_rendering_eye->currentIndex());
-    if (Settings::values.render_3d.GetValue() == Settings::StereoRenderOption::Anaglyph) {
+    const auto render_3d = Settings::values.render_3d.GetValue();
+    if (render_3d == Settings::StereoRenderOption::Anaglyph) {
         Settings::values.anaglyph_shader_name =
             ui->shader_combobox->itemText(ui->shader_combobox->currentIndex()).toStdString();
-    } else if (Settings::values.render_3d.GetValue() == Settings::StereoRenderOption::Off) {
+    } else if (render_3d != Settings::StereoRenderOption::Interlaced &&
+               render_3d != Settings::StereoRenderOption::ReverseInterlaced) {
         Settings::values.pp_shader_name =
             ui->shader_combobox->itemText(ui->shader_combobox->currentIndex()).toStdString();
     }
