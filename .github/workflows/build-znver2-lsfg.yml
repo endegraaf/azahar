@@ -66,7 +66,7 @@ jobs:
             azahar-trixie-${{ inputs.arch || 'znver2' }}-
 
       - name: Fetch LSFG-VK V2 layer
-        if: ${{ inputs.bundle_lsfg != false }}
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.bundle_lsfg }}
         run: |
           mkdir -p /tmp/lsfg-vk
           REL_PATH="$(curl -fsSL https://builds.lsfg-vk.dev/ | grep -m1 'Latest git version' | sed -n 's/.*href="\([^"]*\.tar\.xz\)".*/\1/p')"
@@ -107,6 +107,8 @@ jobs:
           cmake --build build --target bundle
           SUFFIX="$ARCH"
           if [ -n "${LSFGVK_DIR:-}" ]; then
+            test -f build/AppDir-azahar/usr/lib/liblsfg-vk-layer.so
+            test -f build/AppDir-azahar/usr/share/vulkan/implicit_layer.d/VkLayer_LSFGVK_frame_generation.json
             SUFFIX="${SUFFIX}-lsfg"
           fi
           mkdir -p artifacts
