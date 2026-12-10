@@ -305,6 +305,58 @@
         </layout>
        </widget>
       </item>
+      <item>
+       <widget class="QWidget" name="widget_builtin_frame_gen" native="true">
+        <layout class="QHBoxLayout" name="horizontalLayout_builtin_fg">
+         <property name="leftMargin">
+          <number>0</number>
+         </property>
+         <property name="topMargin">
+          <number>0</number>
+         </property>
+         <property name="rightMargin">
+          <number>0</number>
+         </property>
+         <property name="bottomMargin">
+          <number>0</number>
+         </property>
+         <item>
+          <widget class="QLabel" name="builtin_frame_gen_label">
+           <property name="text">
+            <string>Built-in Frame Generation (Vulkan)</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QComboBox" name="builtin_frame_gen_combobox">
+           <property name="toolTip">
+            <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Open-source built-in Vulkan frame interpolation (no external app required).&lt;/p&gt;&lt;p&gt;Interpolates 30 FPS 3DS games to 60 FPS with static HUD protection and scene-cut detection. Native 60 FPS games and scenes automatically pass through untouched. Hot-swappable live in-game.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+           </property>
+           <item>
+            <property name="text">
+             <string>Off</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>Optical Flow — Quality (2x, 30→60 FPS)</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>Optical Flow — Fast (2x, 30→60 FPS)</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>Motion Blend (2x, ultra-light)</string>
+            </property>
+           </item>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
      </layout>
     </widget>
    </item>

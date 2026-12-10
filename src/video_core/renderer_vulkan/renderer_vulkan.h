@@ -10,6 +10,7 @@
 #ifdef HAVE_LIBRETRO
 #include "citra_libretro/libretro_vk.h"
 #else
+#include "video_core/renderer_vulkan/vk_frame_gen.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_present_window.h"
 #endif
@@ -157,6 +158,12 @@ private:
     bool secondaryWindowEnabled;
     bool screenRendered;
     u64 previous_game_frame_tick{};
+#ifndef HAVE_LIBRETRO
+    std::unique_ptr<FrameGenVulkan> frame_gen;
+    bool fg_has_pending_real_frame = false;
+    bool fg_saw_duplicate_tick = false;
+    u32 fg_consecutive_real_frames = 0;
+#endif
 };
 
 } // namespace Vulkan

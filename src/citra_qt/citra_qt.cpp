@@ -1785,7 +1785,8 @@ void GMainWindow::BootGame(const QString& filename) {
     }
     ls_active_for_session = false;
     ls_launched_this_boot = false;
-    if (Settings::values.use_lsfg.GetValue()) {
+    if (Settings::values.use_lsfg.GetValue() &&
+        Settings::values.builtin_frame_gen.GetValue() == 0) {
         ls_launched_this_boot = LosslessScalingWin::LaunchIfNeeded(
             QString::fromStdString(Settings::values.lsfg_exe_path.GetValue()));
         if (ls_launched_this_boot) {
@@ -4128,7 +4129,8 @@ void GMainWindow::OnIncreaseVolume() {
 
 #ifdef _WIN32
 void GMainWindow::ScheduleLosslessScalingActivation() {
-    if (!emulation_running || is_closing || !Settings::values.use_lsfg.GetValue()) {
+    if (!emulation_running || is_closing || !Settings::values.use_lsfg.GetValue() ||
+        Settings::values.builtin_frame_gen.GetValue() != 0) {
         return;
     }
 

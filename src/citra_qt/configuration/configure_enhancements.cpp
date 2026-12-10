@@ -29,6 +29,21 @@ ConfigureEnhancements::ConfigureEnhancements(QWidget* parent)
     const bool hardware_graphics = graphics_api != Settings::GraphicsAPI::Software;
     ui->resolution_factor_combobox->setEnabled(hardware_graphics);
     ui->antialiasing_combobox->setEnabled(hardware_graphics);
+    ui->builtin_frame_gen_combobox->setEnabled(graphics_api == Settings::GraphicsAPI::Vulkan);
+
+    if (Settings::IsConfiguringGlobal()) {
+        connect(ui->builtin_frame_gen_combobox, qOverload<int>(&QComboBox::currentIndexChanged),
+                this, [this](int idx) {
+                    if (idx > 0 && ui->toggle_lsfg->isChecked()) {
+                        ui->toggle_lsfg->setChecked(false);
+                    }
+                });
+        connect(ui->toggle_lsfg, &QCheckBox::toggled, this, [this](bool checked) {
+            if (checked && ui->builtin_frame_gen_combobox->currentIndex() > 0) {
+                ui->builtin_frame_gen_combobox->setCurrentIndex(0);
+            }
+        });
+    }
 
     // Hide MSAAx16 (exceeds hardware color+depth MSAA limit on virtually all consumer GPUs).
     // Hardware Vulkan MSAA 2x/4x/8x is safely clamped at runtime to GPU capabilities.
@@ -192,6 +207,10 @@ void ConfigureEnhancements::SetConfiguration() {
                                                &Settings::values.texture_filter);
         ConfigurationShared::SetHighlight(ui->widget_texture_filter,
                                           !Settings::values.texture_filter.UsingGlobal());
+        ConfigurationShared::SetPerGameSetting(ui->builtin_frame_gen_combobox,
+                                               &Settings::values.builtin_frame_gen);
+        ConfigurationShared::SetHighlight(ui->widget_builtin_frame_gen,
+                                          !Settings::values.builtin_frame_gen.UsingGlobal());
         ConfigurationShared::SetPerGameSetting(ui->lsfg_multiplier_combobox,
                                                &Settings::values.lsfg_multiplier);
         ConfigurationShared::SetHighlight(ui->widget_lsfg_multiplier,
@@ -207,6 +226,8 @@ void ConfigureEnhancements::SetConfiguration() {
             static_cast<int>(Settings::values.antialiasing.GetValue()));
         ui->texture_filter_combobox->setCurrentIndex(
             static_cast<int>(Settings::values.texture_filter.GetValue()));
+        ui->builtin_frame_gen_combobox->setCurrentIndex(
+            static_cast<int>(Settings::values.builtin_frame_gen.GetValue()));
         ui->lsfg_multiplier_combobox->setCurrentIndex(
             static_cast<int>(Settings::values.lsfg_multiplier.GetValue()));
         ui->lsfg_flow_scale_combobox->setCurrentIndex(
@@ -322,6 +343,8 @@ void ConfigureEnhancements::ApplyConfiguration() {
                                              ui->use_integer_scaling, use_integer_scaling);
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.texture_filter,
                                              ui->texture_filter_combobox);
+    ConfigurationShared::ApplyPerGameSetting(&Settings::values.builtin_frame_gen,
+                                             ui->builtin_frame_gen_combobox);
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.dump_textures,
                                              ui->toggle_dump_textures, dump_textures);
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.custom_textures,
@@ -358,6 +381,7 @@ void ConfigureEnhancements::SetupPerGameUI() {
         ui->widget_resolution->setEnabled(Settings::values.resolution_factor.UsingGlobal());
         ui->widget_antialiasing->setEnabled(Settings::values.antialiasing.UsingGlobal());
         ui->widget_texture_filter->setEnabled(Settings::values.texture_filter.UsingGlobal());
+        ui->widget_builtin_frame_gen->setEnabled(Settings::values.builtin_frame_gen.UsingGlobal());
         ui->toggle_linear_filter->setEnabled(Settings::values.filter_mode.UsingGlobal());
         ui->use_integer_scaling->setEnabled(Settings::values.use_integer_scaling.UsingGlobal());
         ui->toggle_dump_textures->setEnabled(Settings::values.dump_textures.UsingGlobal());
@@ -414,6 +438,10 @@ void ConfigureEnhancements::SetupPerGameUI() {
     ConfigurationShared::SetColoredComboBox(
         ui->texture_filter_combobox, ui->widget_texture_filter,
         static_cast<int>(Settings::values.texture_filter.GetValue(true)));
+
+    ConfigurationShared::SetColoredComboBox(
+        ui->builtin_frame_gen_combobox, ui->widget_builtin_frame_gen,
+        static_cast<int>(Settings::values.builtin_frame_gen.GetValue(true)));
 
     ConfigurationShared::SetColoredComboBox(
         ui->lsfg_multiplier_combobox, ui->widget_lsfg_multiplier,

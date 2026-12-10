@@ -1,0 +1,46 @@
+// Copyright 2026 Azahar Emulator Project
+// Licensed under GPLv3 or any later version
+// Refer to the LICENSE.txt file included.
+
+//? #version 450
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D src_tex;
+layout(set = 0, binding = 1, rgba16f) writeonly uniform image2D dst_luma;
+
+layout(push_constant) uniform PushConstants {
+    ivec2 dst_size;
+    int is_rgb;
+};
+
+float rgbToLuma(vec3 c) {
+    return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+void main() {
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    if (coord.x >= dst_size.x || coord.y >= dst_size.y) {
+        return;
+    }
+
+    vec2 inv_dst = 1.0 / vec2(dst_size);
+    vec2 uv = (vec2(coord) + 0.5) * inv_dst;
+
+    // 4-tap box downsample for clean anti-aliased pyramid levels.
+    vec2 d = inv_dst * 0.25;
+    vec4 s0 = texture(src_tex, uv + vec2(-d.x, -d.y));
+    vec4 s1 = texture(src_tex, uv + vec2( d.x, -d.y));
+    vec4 s2 = texture(src_tex, uv + vec2(-d.x,  d.y));
+    vec4 s3 = texture(src_tex, uv + vec2( d.x,  d.y));
+
+    float luma;
+    if (is_rgb != 0) {
+        luma = 0.25 * (rgbToLuma(s0.rgb) + rgbToLuma(s1.rgb) +
+                       rgbToLuma(s2.rgb) + rgbToLuma(s3.rgb));
+    } else {
+        luma = 0.25 * (s0.r + s1.r + s2.r + s3.r);
+    }
+
+    imageStore(dst_luma, coord, vec4(luma, 0.0, 0.0, 1.0));
+}

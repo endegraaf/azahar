@@ -154,6 +154,9 @@ RendererVulkan::~RendererVulkan() {
     vk::Device device = instance.GetDevice();
     scheduler.Finish();
     main_present_window.WaitPresent();
+#ifndef HAVE_LIBRETRO
+    frame_gen.reset();
+#endif
     device.waitIdle();
 
     device.destroyShaderModule(present_vertex_shader);
@@ -251,6 +254,82 @@ void RendererVulkan::PrepareDraw(Frame* frame, const Layout::FramebufferLayout& 
 
 void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::FramebufferLayout& layout,
                                     bool flipped) {
+#ifndef HAVE_LIBRETRO
+    const u32 fg_mode =
+        isSecondaryWindow ? 0u : Settings::values.builtin_frame_gen.GetValue();
+    if (fg_mode > 0) {
+        if (!frame_gen) {
+            frame_gen = std::make_unique<FrameGenVulkan>(instance, scheduler, window.Renderpass());
+        }
+
+        if (Core::PerfStats::game_frames_updated) {
+            if (fg_saw_duplicate_tick) {
+                fg_consecutive_real_frames = 0;
+            } else {
+                ++fg_consecutive_real_frames;
+            }
+            fg_saw_duplicate_tick = false;
+
+            const bool is_native_60fps = fg_consecutive_real_frames >= 3;
+
+            Frame* frame = window.GetRenderFrame();
+            if (layout.width != frame->width || layout.height != frame->height) {
+                window.WaitPresent();
+                scheduler.Finish();
+                window.RecreateFrame(frame, layout.width, layout.height);
+            }
+
+            clear_color.float32[0] = Settings::values.bg_red.GetValue();
+            clear_color.float32[1] = Settings::values.bg_green.GetValue();
+            clear_color.float32[2] = Settings::values.bg_blue.GetValue();
+            clear_color.float32[3] = 1.0f;
+
+            DrawScreens(frame, layout, flipped);
+
+            if (is_native_60fps) {
+                frame_gen->InvalidateHistory();
+                fg_has_pending_real_frame = false;
+            } else {
+                fg_has_pending_real_frame = frame_gen->OnNewRealFrame(
+                    frame, window.Renderpass(), window.GetSurfaceFormat(), fg_mode);
+            }
+
+            scheduler.Flush(frame->render_ready);
+            window.Present(frame);
+            if ((secondaryWindowEnabled && isSecondaryWindow) || (!secondaryWindowEnabled)) {
+                Core::PerfStats::game_frames_updated = false;
+                screenRendered = true;
+            }
+            return;
+        }
+
+        // Duplicate 60 Hz VBlank slot between 30 FPS game frames: present stored real frame!
+        fg_saw_duplicate_tick = true;
+        if (fg_has_pending_real_frame) {
+            Frame* frame = window.GetRenderFrame();
+            if (layout.width != frame->width || layout.height != frame->height) {
+                window.WaitPresent();
+                scheduler.Finish();
+                window.RecreateFrame(frame, layout.width, layout.height);
+            }
+            if (!frame_gen->PresentRealFrame(frame, window.Renderpass())) {
+                DrawScreens(frame, layout, flipped);
+            }
+            scheduler.Flush(frame->render_ready);
+            window.Present(frame);
+            fg_has_pending_real_frame = false;
+            screenRendered = true;
+        }
+        return;
+    }
+
+    if (frame_gen && fg_has_pending_real_frame) {
+        frame_gen->InvalidateHistory();
+        fg_has_pending_real_frame = false;
+        fg_consecutive_real_frames = 0;
+    }
+#endif
+
     const bool skip_duplicates = Settings::values.use_skip_duplicate_frames.GetValue() ||
                                  Settings::values.use_lsfg.GetValue();
     if (!skip_duplicates || Core::PerfStats::game_frames_updated) {

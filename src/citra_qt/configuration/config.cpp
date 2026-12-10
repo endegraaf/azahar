@@ -736,6 +736,7 @@ void QtConfig::ReadRendererValues() {
     ReadGlobalSetting(Settings::values.lsfg_multiplier);
     ReadGlobalSetting(Settings::values.lsfg_flow_scale);
     ReadGlobalSetting(Settings::values.lsfg_performance_mode);
+    ReadGlobalSetting(Settings::values.builtin_frame_gen);
     ReadGlobalSetting(Settings::values.use_display_refresh_rate_detection);
     ReadGlobalSetting(Settings::values.resolution_factor);
     ReadGlobalSetting(Settings::values.antialiasing);
@@ -1303,6 +1304,7 @@ void QtConfig::SaveRendererValues() {
     WriteGlobalSetting(Settings::values.lsfg_multiplier);
     WriteGlobalSetting(Settings::values.lsfg_flow_scale);
     WriteGlobalSetting(Settings::values.lsfg_performance_mode);
+    WriteGlobalSetting(Settings::values.builtin_frame_gen);
     WriteGlobalSetting(Settings::values.use_display_refresh_rate_detection);
     WriteGlobalSetting(Settings::values.resolution_factor);
     WriteGlobalSetting(Settings::values.antialiasing);
