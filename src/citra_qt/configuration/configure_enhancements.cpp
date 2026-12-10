@@ -11,6 +11,9 @@
 #include "citra_qt/configuration/configure_enhancements.h"
 #include "common/settings.h"
 #include "ui_configure_enhancements.h"
+#ifdef _WIN32
+#include "citra_qt/util/lossless_scaling_win.h"
+#endif
 #ifdef ENABLE_OPENGL
 #include "video_core/renderer_opengl/post_processing_opengl.h"
 #endif
@@ -52,6 +55,8 @@ ConfigureEnhancements::ConfigureEnhancements(QWidget* parent)
             ui->toggle_preload_textures->setChecked(false);
     });
 
+    configureLsfgUi();
+
 #if defined(__linux__) && !defined(ANDROID)
     connect(ui->lsfg_dll_browse_button, &QPushButton::clicked, this, [this] {
         const QString start_dir =
@@ -67,6 +72,21 @@ ConfigureEnhancements::ConfigureEnhancements(QWidget* parent)
     connect(ui->lsfg_dll_path_edit, &QLineEdit::textChanged, this,
             [this] { updateLsfgStatus(); });
     updateLsfgStatus();
+#elif defined(_WIN32)
+    connect(ui->lsfg_dll_browse_button, &QPushButton::clicked, this, [this] {
+        const QString detected = LosslessScalingWin::FindExecutable();
+        const QString start_dir =
+            !detected.isEmpty() ? QFileInfo(detected).absolutePath() : QDir::homePath();
+        const QString path = QFileDialog::getOpenFileName(
+            this, tr("Select Lossless Scaling Executable (LosslessScaling.exe)"), start_dir,
+            tr("Executable Files (*.exe);;All Files (*)"));
+        if (!path.isEmpty()) {
+            ui->lsfg_dll_path_edit->setText(QDir::toNativeSeparators(path));
+        }
+    });
+    connect(ui->lsfg_dll_path_edit, &QLineEdit::textChanged, this,
+            [this] { updateLsfgStatus(); });
+    updateLsfgStatus();
 #else
     ui->lsfg_group->setVisible(false);
 #endif
@@ -74,7 +94,59 @@ ConfigureEnhancements::ConfigureEnhancements(QWidget* parent)
 
 ConfigureEnhancements::~ConfigureEnhancements() = default;
 
+void ConfigureEnhancements::configureLsfgUi() {
+#ifdef _WIN32
+    ui->lsfg_group->setTitle(tr("Lossless Scaling (Windows)"));
+    ui->toggle_lsfg->setText(tr("Enable Lossless Scaling Integration"));
+    ui->toggle_lsfg->setToolTip(tr(
+        "<html><head/><body><p>Integrates Azahar with the native Windows <b>Lossless Scaling</b> "
+        "app.</p><p>Automatically skips duplicate frames (for smooth 30→60 FPS interpolation), "
+        "launches LosslessScaling.exe minimized on game boot, activates scaling (Ctrl+Alt+S, "
+        "skipped automatically if AutoScale is enabled for azahar.exe), and turns scaling back off "
+        "when stopping a game. Supports per-game overrides.</p></body></html>"));
+    ui->widget_lsfg_multiplier->setVisible(false);
+    ui->widget_lsfg_flow_scale->setVisible(false);
+    ui->toggle_lsfg_performance->setVisible(false);
+    ui->lsfg_dll_label->setText(tr("Lossless Scaling"));
+    ui->lsfg_dll_path_edit->setPlaceholderText(tr("Auto-detect Steam LosslessScaling.exe"));
+    if (!Settings::IsConfiguringGlobal()) {
+        ui->lsfg_status_label->setVisible(false);
+    }
+#endif
+}
+
 void ConfigureEnhancements::updateLsfgStatus() {
+#ifdef _WIN32
+    const auto status = LosslessScalingWin::QueryStatus(ui->lsfg_dll_path_edit->text());
+    if (status.custom_path_missing) {
+        ui->lsfg_status_label->setStyleSheet(QStringLiteral("color: #c86400;"));
+        ui->lsfg_status_label->setText(
+            tr("Warning: selected LosslessScaling.exe path does not exist."));
+        return;
+    }
+
+    const QString mode_note =
+        status.auto_scale_enabled ? tr("AutoScale active") : tr("hotkey: Ctrl+Alt+S");
+    const QString running_note = status.is_running ? tr(", running") : QString();
+
+    if (!status.exe_path.isEmpty()) {
+        ui->lsfg_status_label->setStyleSheet(QStringLiteral("color: #2e8b57;"));
+        if (status.using_custom_path) {
+            ui->lsfg_status_label->setText(
+                tr("Ready: using %1 (%2%3)").arg(status.exe_path, mode_note, running_note));
+        } else {
+            ui->lsfg_status_label->setText(
+                tr("Ready: auto-detected %1 (%2%3)")
+                    .arg(status.exe_path, mode_note, running_note));
+        }
+        return;
+    }
+
+    ui->lsfg_status_label->setStyleSheet(QStringLiteral("color: #c86400;"));
+    ui->lsfg_status_label->setText(
+        tr("LosslessScaling.exe not found. Install Lossless Scaling from Steam or browse to it "
+           "above (will fall back to steam://rungameid/993090)."));
+#else
     const QString custom_path = ui->lsfg_dll_path_edit->text().trimmed();
     if (!custom_path.isEmpty()) {
         if (QFileInfo::exists(custom_path)) {
@@ -106,6 +178,7 @@ void ConfigureEnhancements::updateLsfgStatus() {
     ui->lsfg_status_label->setText(
         tr("lsfg-vk.dll not found. In Steam, open Lossless Scaling → Properties → Betas → select "
            "'lsfg-vk', or browse to lsfg-vk.dll above."));
+#endif
 }
 
 void ConfigureEnhancements::SetConfiguration() {
@@ -156,7 +229,11 @@ void ConfigureEnhancements::SetConfiguration() {
     ui->disable_right_eye_render->setChecked(Settings::values.disable_right_eye_render.GetValue());
     ui->toggle_lsfg->setChecked(Settings::values.use_lsfg.GetValue());
     ui->toggle_lsfg_performance->setChecked(Settings::values.lsfg_performance_mode.GetValue());
+#ifdef _WIN32
+    ui->lsfg_dll_path_edit->setText(QString::fromStdString(Settings::values.lsfg_exe_path.GetValue()));
+#else
     ui->lsfg_dll_path_edit->setText(QString::fromStdString(Settings::values.lsfg_dll_path.GetValue()));
+#endif
 }
 
 void ConfigureEnhancements::updateShaders(Settings::StereoRenderOption stereo_option) {
@@ -211,6 +288,10 @@ void ConfigureEnhancements::updateShaders(Settings::StereoRenderOption stereo_op
 
 void ConfigureEnhancements::RetranslateUI() {
     ui->retranslateUi(this);
+    configureLsfgUi();
+#if defined(_WIN32) || (defined(__linux__) && !defined(ANDROID))
+    updateLsfgStatus();
+#endif
 }
 
 void ConfigureEnhancements::ApplyConfiguration() {
@@ -254,6 +335,11 @@ void ConfigureEnhancements::ApplyConfiguration() {
                                              disable_right_eye_render);
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.use_lsfg, ui->toggle_lsfg,
                                              use_lsfg);
+#ifdef _WIN32
+    if (Settings::IsConfiguringGlobal()) {
+        Settings::values.lsfg_exe_path = ui->lsfg_dll_path_edit->text().trimmed().toStdString();
+    }
+#else
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.lsfg_multiplier,
                                              ui->lsfg_multiplier_combobox);
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.lsfg_flow_scale,
@@ -263,6 +349,7 @@ void ConfigureEnhancements::ApplyConfiguration() {
     if (Settings::IsConfiguringGlobal()) {
         Settings::values.lsfg_dll_path = ui->lsfg_dll_path_edit->text().trimmed().toStdString();
     }
+#endif
 }
 
 void ConfigureEnhancements::SetupPerGameUI() {

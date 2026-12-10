@@ -4,10 +4,9 @@ Reproducible container-based workflow for building this fork (`lsfg-vk-builtin`)
 
 ## What's Included on `lsfg-vk-builtin`
 
-- **Built-in Lossless Scaling Frame Generation (`lsfg-vk` V2):**
-  - Bundles `liblsfg-vk-layer.so` and `VkLayer_LSFGVK_frame_generation.json` inside the AppImage (`CMakeModules/BundleTarget.cmake`).
-  - Native controls in **Emulation → Configure → Graphics → Enhancements**: Enable toggle, Frame Multiplier (`2x`/`3x`/`4x`), Flow Scale (`100%`–`25%`), Performance Mode, optional DLL path picker, live `lsfg-vk.dll` status indicator, and per-game override support.
-  - Automatically registers `VK_ADD_IMPLICIT_LAYER_PATH` + `LSFGVK_*` env vars before `vkCreateInstance`, disables the layer when off or headless, enforces Vulkan FIFO VSync pacing (`vk_swapchain.cpp`), and skips duplicate frames (`renderer_vulkan.cpp`) so 30 FPS 3DS games interpolate cleanly to 60 FPS.
+- **Built-in Lossless Scaling Frame Generation (`lsfg-vk` V2 on Linux & Native App Integration on Windows):**
+  - **Linux:** Bundles `liblsfg-vk-layer.so` and `VkLayer_LSFGVK_frame_generation.json` inside the AppImage (`CMakeModules/BundleTarget.cmake`), exposes native controls in **Emulation → Configure → Graphics → Enhancements** (Enable, Frame Multiplier `2x`/`3x`/`4x`, Flow Scale `100%`–`25%`, Performance Mode, DLL path picker, live status, per-game overrides), registers `VK_ADD_IMPLICIT_LAYER_PATH` + `LSFGVK_*` env vars before `vkCreateInstance`, enforces Vulkan FIFO VSync pacing (`vk_swapchain.cpp`), and skips duplicate frames.
+  - **Windows:** Exposes **Lossless Scaling (Windows)** in **Graphics → Enhancements** (global & per-game overrides), auto-detects `LosslessScaling.exe` via Steam registry & `libraryfolders.vdf`, automatically skips duplicate frames in Vulkan & OpenGL, launches Lossless Scaling minimized on game boot without stealing focus, activates scaling after the loading screen finishes (skipping the hotkey automatically if LS AutoScale is enabled for `azahar.exe`), deactivates scaling on game stop, and adds **Emulation → Toggle Lossless Scaling**.
 - **Unlocked Hardware Vulkan MSAA (`2x` / `4x` / `8x`):**
   - Unhidden in **Anti-Aliasing** with automatic runtime clamping against GPU color+depth sample-count limits (`RendererVulkan::GetSampleCount`).
 - **6 Built-in Vulkan Post-Processing Shaders (hot-swappable live in-game):**

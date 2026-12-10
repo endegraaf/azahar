@@ -107,8 +107,9 @@ void RendererOpenGL::SwapBuffers() {
     render_window.SwapBuffers();
 #else
 
-    const bool present_to_screen = !Settings::values.use_skip_duplicate_frames.GetValue() ||
-                                   Core::PerfStats::game_frames_updated;
+    const bool skip_duplicates = Settings::values.use_skip_duplicate_frames.GetValue() ||
+                                 Settings::values.use_lsfg.GetValue();
+    const bool present_to_screen = !skip_duplicates || Core::PerfStats::game_frames_updated;
 
     if (present_to_screen) {
         const auto& main_layout = render_window.GetFramebufferLayout();

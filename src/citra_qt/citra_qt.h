@@ -5,6 +5,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <memory>
 #include <set>
 #include <vector>
@@ -348,6 +349,10 @@ private slots:
 
     void OnDecreaseVolume();
     void OnIncreaseVolume();
+#ifdef _WIN32
+    void ScheduleLosslessScalingActivation();
+    void OnToggleLosslessScaling();
+#endif
     void OnMute();
 #ifdef ENABLE_QT_UPDATE_CHECKER
     void OnEmulatorUpdateAvailable();
@@ -502,6 +507,14 @@ private:
 
 #ifdef __unix__
     QDBusObjectPath wake_lock{};
+#endif
+#ifdef _WIN32
+    QAction* action_toggle_lossless_scaling{};
+    QTimer* ls_activate_timer{};
+    bool ls_launched_this_boot = false;
+    bool ls_active_for_session = false;
+    bool is_closing = false;
+    std::chrono::steady_clock::time_point ls_launch_time{};
 #endif
 
 protected:

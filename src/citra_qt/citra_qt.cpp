@@ -88,6 +88,9 @@
 #endif
 #include "citra_qt/util/clickable_label.h"
 #include "citra_qt/util/graphics_device_info.h"
+#ifdef _WIN32
+#include "citra_qt/util/lossless_scaling_win.h"
+#endif
 #include "citra_qt/util/util.h"
 #include "common/arch.h"
 #include "common/common_paths.h"
@@ -600,8 +603,27 @@ void GMainWindow::InitializeWidgets() {
             render_window->show();
             render_window->setFocus();
             render_window->activateWindow();
+#ifdef _WIN32
+            ScheduleLosslessScalingActivation();
+#endif
         }
     });
+
+#ifdef _WIN32
+    ls_activate_timer = new QTimer(this);
+    ls_activate_timer->setSingleShot(true);
+    connect(ls_activate_timer, &QTimer::timeout, this, [this] {
+        if (!emulation_running || is_closing || !Settings::values.use_lsfg.GetValue()) {
+            return;
+        }
+        QWidget* target = ui->action_Single_Window_Mode->isChecked()
+                              ? static_cast<QWidget*>(this)
+                              : static_cast<QWidget*>(render_window);
+        if (LosslessScalingWin::SendToggleHotkey(target)) {
+            ls_active_for_session = true;
+        }
+    });
+#endif
 
     InputCommon::Init();
     multiplayer_state = new MultiplayerState(system, this, game_list->GetModel(),
@@ -1260,6 +1282,13 @@ void GMainWindow::ConnectMenuEvents() {
     });
     connect_menu(ui->action_Configure, &GMainWindow::OnConfigure, QAction::PreferencesRole);
     connect_menu(ui->action_Configure_Current_Game, &GMainWindow::OnConfigurePerGame);
+#ifdef _WIN32
+    action_toggle_lossless_scaling = new QAction(tr("Toggle Lossless Scaling"), this);
+    action_toggle_lossless_scaling->setEnabled(false);
+    ui->menu_Emulation->insertAction(ui->action_Configure, action_toggle_lossless_scaling);
+    ui->menu_Emulation->insertSeparator(ui->action_Configure);
+    connect_menu(action_toggle_lossless_scaling, &GMainWindow::OnToggleLosslessScaling);
+#endif
 
     // View
     connect_menu(ui->action_Single_Window_Mode, &GMainWindow::ToggleWindowMode);
@@ -1374,6 +1403,11 @@ void GMainWindow::UpdateMenuState() {
 
     ui->action_Capture_Screenshot->setEnabled(emulation_running);
     ui->action_Advance_Frame->setEnabled(emulation_running && is_paused);
+#ifdef _WIN32
+    if (action_toggle_lossless_scaling) {
+        action_toggle_lossless_scaling->setEnabled(emulation_running);
+    }
+#endif
 
     if (emulation_running && is_paused) {
         ui->action_Pause->setText(tr("Continue"));
@@ -1744,12 +1778,39 @@ void GMainWindow::BootGame(const QString& filename) {
     }
 
     OnResumeGame(true);
+
+#ifdef _WIN32
+    if (ls_activate_timer) {
+        ls_activate_timer->stop();
+    }
+    ls_active_for_session = false;
+    ls_launched_this_boot = false;
+    if (Settings::values.use_lsfg.GetValue()) {
+        ls_launched_this_boot = LosslessScalingWin::LaunchIfNeeded(
+            QString::fromStdString(Settings::values.lsfg_exe_path.GetValue()));
+        if (ls_launched_this_boot) {
+            ls_launch_time = std::chrono::steady_clock::now();
+        }
+    }
+#endif
 }
 
 void GMainWindow::ShutdownGame() {
     if (!emulation_running) {
         return;
     }
+
+#ifdef _WIN32
+    if (ls_activate_timer) {
+        ls_activate_timer->stop();
+    }
+    if (ls_active_for_session) {
+        ls_active_for_session = false;
+        if (!is_closing) {
+            LosslessScalingWin::SendToggleHotkey(nullptr);
+        }
+    }
+#endif
 
     if (ui->action_Fullscreen->isChecked()) {
         HideFullscreen();
@@ -4065,6 +4126,57 @@ void GMainWindow::OnIncreaseVolume() {
     UpdateVolumeUI();
 }
 
+#ifdef _WIN32
+void GMainWindow::ScheduleLosslessScalingActivation() {
+    if (!emulation_running || is_closing || !Settings::values.use_lsfg.GetValue()) {
+        return;
+    }
+
+    if (LosslessScalingWin::IsAutoScaleEnabledForAzahar()) {
+        LOG_INFO(Frontend,
+                 "Windows Lossless Scaling AutoScale is enabled for Azahar; skipping hotkey");
+        return;
+    }
+
+    int delay_ms = 600;
+    if (ls_launched_this_boot) {
+        const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    std::chrono::steady_clock::now() - ls_launch_time)
+                                    .count();
+        const int remaining_ms = static_cast<int>(2500 - elapsed_ms);
+        if (remaining_ms > delay_ms) {
+            delay_ms = remaining_ms;
+        }
+    }
+
+    LOG_INFO(Frontend, "Scheduling Lossless Scaling hotkey in {} ms", delay_ms);
+    ls_activate_timer->start(delay_ms);
+}
+
+void GMainWindow::OnToggleLosslessScaling() {
+    if (!emulation_running || is_closing) {
+        return;
+    }
+
+    const bool just_launched = LosslessScalingWin::LaunchIfNeeded(
+        QString::fromStdString(Settings::values.lsfg_exe_path.GetValue()));
+    const int delay_ms = just_launched ? 2500 : 150;
+
+    // Delay briefly so the Emulation menu closes and focus returns to the render window.
+    QTimer::singleShot(delay_ms, this, [this] {
+        if (!emulation_running || is_closing) {
+            return;
+        }
+        QWidget* target = ui->action_Single_Window_Mode->isChecked()
+                              ? static_cast<QWidget*>(this)
+                              : static_cast<QWidget*>(render_window);
+        if (LosslessScalingWin::SendToggleHotkey(target)) {
+            ls_active_for_session = !ls_active_for_session;
+        }
+    });
+}
+#endif
+
 void GMainWindow::UpdateVolumeUI() {
     const auto volume_value =
         static_cast<int>(Settings::values.volume.GetValue() * volume_slider->maximum());
@@ -4333,6 +4445,10 @@ void GMainWindow::closeEvent(QCloseEvent* event) {
         event->ignore();
         return;
     }
+
+#ifdef _WIN32
+    is_closing = true;
+#endif
 
     UpdateUISettings();
     game_list->SaveInterfaceLayout();

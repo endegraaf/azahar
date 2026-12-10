@@ -192,6 +192,13 @@ add_library(citra_qt STATIC EXCLUDE_FROM_ALL
     util/util.h
 )
 
+if (WIN32)
+    target_sources(citra_qt PRIVATE
+        util/lossless_scaling_win.cpp
+        util/lossless_scaling_win.h
+    )
+endif()
+
 target_include_directories(citra_qt PUBLIC ${CMAKE_BINARY_DIR}/src)
 
 if(ENABLE_FFMPEG)

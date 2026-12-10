@@ -36,6 +36,7 @@ public:
 private:
     void updateShaders(Settings::StereoRenderOption stereo_option);
     void updateTextureFilter(int index);
+    void configureLsfgUi();
     void updateLsfgStatus();
 
     std::unique_ptr<Ui::ConfigureEnhancements> ui;
