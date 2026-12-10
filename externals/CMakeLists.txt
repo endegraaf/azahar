@@ -72,6 +72,9 @@ else()
     set(CRYPTOPP_BUILD_TESTING OFF CACHE BOOL "")
     set(CRYPTOPP_INSTALL OFF CACHE BOOL "")
     add_subdirectory(cryptopp EXCLUDE_FROM_ALL)
+    if (MINGW)
+        target_link_libraries(cryptopp bcrypt)
+    endif()
 endif()
 
 # dds-ktx
