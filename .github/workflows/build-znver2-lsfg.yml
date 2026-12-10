@@ -1,4 +1,4 @@
-name: Build Azahar Zen 2 + LSFG-VK AppImage
+name: Build Azahar (Linux Zen 2 + LSFG-VK & Windows)
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       arch:
-        description: "Target CPU microarchitecture"
+        description: "Target Linux CPU microarchitecture"
         type: choice
         default: "znver2"
         options:
@@ -15,7 +15,15 @@ on:
           - x86-64-v3
           - generic
       bundle_lsfg:
-        description: "Bundle LSFG-VK V2 Vulkan implicit layer"
+        description: "Bundle LSFG-VK V2 Vulkan implicit layer (Linux)"
+        type: boolean
+        default: true
+      build_linux:
+        description: "Build Linux AppImage"
+        type: boolean
+        default: true
+      build_windows:
+        description: "Build portable Windows ZIP (MXE/Clang)"
         type: boolean
         default: true
 
@@ -24,6 +32,7 @@ permissions:
 
 jobs:
   build-appimage:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_linux }}
     runs-on: ubuntu-latest
     container:
       image: debian:trixie-slim
@@ -122,8 +131,78 @@ jobs:
           name: azahar-${{ inputs.arch || 'znver2' }}-lsfg-appimage
           path: artifacts/*.AppImage
 
+  build-windows:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_windows }}
+    runs-on: ubuntu-latest
+    container:
+      image: opensauce04/azahar-build-environment:latest
+      options: -u 1001
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_SLOPPINESS: time_macros
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: azahar-win-mxe-${{ github.sha }}
+          restore-keys: |
+            azahar-win-mxe-
+
+      - name: Configure, compile, and bundle Windows portable ZIP
+        run: |
+          export PATH="/opt/mxe/usr/bin:${PATH}"
+          mkdir -p build
+          cd build
+          x86_64-w64-mingw32.shared-cmake .. \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER_AR=x86_64-w64-mingw32.shared-ar \
+            -DCMAKE_CXX_COMPILER_RANLIB=x86_64-w64-mingw32.shared-ranlib \
+            -DENABLE_ROOM_STANDALONE=OFF \
+            -DENABLE_DISCORD_RPC=ON \
+            -DENABLE_TESTS=OFF \
+            -DCITRA_WARNINGS_AS_ERRORS=OFF
+          x86_64-w64-mingw32.shared-cmake --build . -- -j"$(nproc)"
+          x86_64-w64-mingw32.shared-strip -s bin/Release/*.exe
+          make bundle
+          test -f bundle/azahar.exe
+          cd ..
+          mkdir -p artifacts staging/azahar-windows-x86_64
+          cp -r build/bundle/* staging/azahar-windows-x86_64/
+          (cd staging && zip -r ../artifacts/azahar-windows-x86_64.zip azahar-windows-x86_64)
+          ls -lh artifacts/
+          ccache -s
+
+      - name: Upload Windows ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: azahar-windows-x86_64
+          path: artifacts/*.zip
+
+  publish-release:
+    needs: [build-appimage, build-windows]
+    if: ${{ always() && startsWith(github.ref, 'refs/tags/v') && (needs.build-appimage.result == 'success' || needs.build-windows.result == 'success') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
       - name: Publish Release on tag
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: artifacts/*.AppImage
+          files: |
+            release-artifacts/*.AppImage
+            release-artifacts/*.zip

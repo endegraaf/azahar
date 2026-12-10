@@ -86,7 +86,7 @@ git push origin lsfg-vk-builtin
 
 ## GitHub Actions CI
 
-Pushing to `lsfg-vk-builtin`, triggering **Build Azahar Zen 2 + LSFG-VK AppImage** manually via **Actions → Run workflow**, or pushing a tag matching `v*-lsfg*` automatically builds and uploads the AppImage via `.github/workflows/build-znver2-lsfg.yml`.
+Pushing to `lsfg-vk-builtin`, triggering **Build Azahar (Linux Zen 2 + LSFG-VK & Windows)** manually via **Actions → Run workflow**, or pushing a tag matching `v*-lsfg*` automatically builds and uploads both the Linux AppImage and a portable Windows `.zip` (with unlocked Vulkan MSAA and built-in Vulkan post-processing shaders) via `.github/workflows/build-znver2-lsfg.yml`.
 
 ## Installing on Bazzite
 
