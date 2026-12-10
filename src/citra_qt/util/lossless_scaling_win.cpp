@@ -54,7 +54,7 @@ void CollectLibrariesFromVdf(const QString& vdf_path, QStringList& libraries) {
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
         return;
     }
-    static const QRegularExpression path_regex(QStringLiteral(R"("path"\s+"([^"]+)")"));
+    static const QRegularExpression path_regex(QStringLiteral("\"path\"\\s+\"([^\"]+)\""));
     QTextStream stream(&file);
     while (!stream.atEnd()) {
         const QString line = stream.readLine();
