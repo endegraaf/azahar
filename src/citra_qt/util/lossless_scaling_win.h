@@ -24,7 +24,7 @@ struct Status {
 Status QueryStatus(const QString& custom_path = {});
 
 /// Resolves LosslessScaling.exe from custom_path, Steam registry, or libraryfolders.vdf.
-QString FindExecutable(const QString& custom_path = {});
+QString LocateExecutable(const QString& custom_path = {});
 
 /// Returns true if LosslessScaling.exe is currently running.
 bool IsRunning();

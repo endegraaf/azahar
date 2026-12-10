@@ -4,15 +4,7 @@
 
 #ifdef _WIN32
 
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <shellapi.h>
-#include <tlhelp32.h>
+#include "citra_qt/util/lossless_scaling_win.h"
 
 #include <array>
 #include <cwchar>
@@ -29,8 +21,17 @@
 #include <QWidget>
 #include <QXmlStreamReader>
 
-#include "citra_qt/util/lossless_scaling_win.h"
 #include "common/logging/log.h"
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#include <tlhelp32.h>
 
 namespace LosslessScalingWin {
 
@@ -69,7 +70,7 @@ void CollectLibrariesFromVdf(const QString& vdf_path, QStringList& libraries) {
 
 } // namespace
 
-QString FindExecutable(const QString& custom_path) {
+QString LocateExecutable(const QString& custom_path) {
     const QString trimmed = custom_path.trimmed();
     if (!trimmed.isEmpty()) {
         if (QFileInfo::exists(trimmed)) {
@@ -201,7 +202,7 @@ Status QueryStatus(const QString& custom_path) {
     Status status;
     const QString trimmed = custom_path.trimmed();
     status.using_custom_path = !trimmed.isEmpty();
-    status.exe_path = FindExecutable(trimmed);
+    status.exe_path = LocateExecutable(trimmed);
     status.custom_path_missing = status.using_custom_path && status.exe_path.isEmpty();
     status.is_running = IsRunning();
     status.auto_scale_enabled = IsAutoScaleEnabledForAzahar();
@@ -214,7 +215,7 @@ bool LaunchIfNeeded(const QString& custom_path) {
         return false;
     }
 
-    const QString exe_path = FindExecutable(custom_path);
+    const QString exe_path = LocateExecutable(custom_path);
     if (!exe_path.isEmpty()) {
         const std::wstring exe_wide = exe_path.toStdWString();
         const std::wstring dir_wide =

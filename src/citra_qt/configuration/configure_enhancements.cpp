@@ -74,7 +74,7 @@ ConfigureEnhancements::ConfigureEnhancements(QWidget* parent)
     updateLsfgStatus();
 #elif defined(_WIN32)
     connect(ui->lsfg_dll_browse_button, &QPushButton::clicked, this, [this] {
-        const QString detected = LosslessScalingWin::FindExecutable();
+        const QString detected = LosslessScalingWin::LocateExecutable();
         const QString start_dir =
             !detected.isEmpty() ? QFileInfo(detected).absolutePath() : QDir::homePath();
         const QString path = QFileDialog::getOpenFileName(
