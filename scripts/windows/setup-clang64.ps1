@@ -112,6 +112,10 @@ $packages = @(
     'mingw-w64-clang-x86_64-qt6-tools'
     'mingw-w64-clang-x86_64-qt6-translations'
     'mingw-w64-clang-x86_64-openssl'
+    'mingw-w64-clang-x86_64-vulkan-headers'
+    'mingw-w64-clang-x86_64-vulkan-loader'
+    'mingw-w64-clang-x86_64-glslang'
+    'mingw-w64-clang-x86_64-spirv-tools'
     'mingw-w64-clang-x86_64-ffmpeg'
 )
 
@@ -120,6 +124,81 @@ Write-Host "==> Installing CLANG64 toolchain, Qt 6, CMake, Ninja, ccache, and FF
 $code = Invoke-MsysBash "pacman -S --needed --noconfirm $pkgList"
 if ($code -ne 0) {
     throw "pacman package install failed with exit code $code"
+}
+
+# Build and install Tencent ncnn (shared library with Vulkan compute support) into CLANG64 if not yet present.
+# Using NCNN_SHARED_LIB=ON keeps ncnn's system glslang/SPIRV-Tools private so they never collide with Azahar's bundled copies.
+$ncnnLib = Join-Path $MsysDir 'clang64\lib\libncnn.dll.a'
+if (-not (Test-Path -LiteralPath $ncnnLib)) {
+    Write-Host '==> Building and installing Tencent ncnn (shared, Vulkan) into CLANG64...' -ForegroundColor Cyan
+    Remove-Item -LiteralPath (Join-Path $MsysDir 'clang64\lib\libncnn.a') -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $MsysDir 'clang64\lib\cmake\ncnn') -Recurse -Force -ErrorAction SilentlyContinue
+    $ncnnSrc = Join-Path $env:TEMP 'ncnn-src'
+    $ncnnBuild = Join-Path $env:TEMP 'ncnn-build-clang64'
+    if (-not (Test-Path -LiteralPath (Join-Path $ncnnSrc 'CMakeLists.txt'))) {
+        if (Test-Path -LiteralPath $ncnnSrc) {
+            Remove-Item -LiteralPath $ncnnSrc -Recurse -Force
+        }
+        & git clone --depth 1 https://github.com/Tencent/ncnn.git $ncnnSrc
+        if ($LASTEXITCODE -ne 0) {
+            throw "Failed to clone Tencent/ncnn (exit code $LASTEXITCODE)"
+        }
+    }
+
+    $clangBin = Join-Path $MsysDir 'clang64\bin'
+    $savedPath = $env:PATH
+    $env:PATH = "$clangBin;$env:PATH"
+    try {
+        $jobs = [Environment]::ProcessorCount
+        if ($jobs -lt 1) { $jobs = 4 }
+        Remove-Item -LiteralPath $ncnnBuild -Recurse -Force -ErrorAction SilentlyContinue
+        & cmake.exe -S $ncnnSrc -B $ncnnBuild -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_C_COMPILER=clang `
+            -DCMAKE_CXX_COMPILER=clang++ `
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache `
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache `
+            "-DCMAKE_INSTALL_PREFIX=$(Join-Path $MsysDir 'clang64')" `
+            -DNCNN_SHARED_LIB=ON `
+            -DNCNN_VULKAN=ON `
+            -DNCNN_SYSTEM_GLSLANG=ON `
+            -DNCNN_OPENMP=ON `
+            -DNCNN_BUILD_EXAMPLES=OFF `
+            -DNCNN_BUILD_TOOLS=OFF `
+            -DNCNN_BUILD_TESTS=OFF `
+            -DNCNN_BUILD_BENCHMARK=OFF `
+            -DNCNN_PYTHON=OFF
+        if ($LASTEXITCODE -ne 0) {
+            throw "ncnn CMake configure failed (exit code $LASTEXITCODE)"
+        }
+        & cmake.exe --build $ncnnBuild -- -j $jobs
+        if ($LASTEXITCODE -ne 0) {
+            throw "ncnn build failed (exit code $LASTEXITCODE)"
+        }
+        & cmake.exe --install $ncnnBuild
+        if ($LASTEXITCODE -ne 0) {
+            throw "ncnn install failed (exit code $LASTEXITCODE)"
+        }
+    } finally {
+        $env:PATH = $savedPath
+    }
+    Remove-Item -LiteralPath $ncnnBuild -Recurse -Force -ErrorAction SilentlyContinue
+} else {
+    Write-Host "==> Found existing ncnn at $ncnnLib" -ForegroundColor Green
+}
+
+# Fetch MIT-licensed RIFE v4.6 model files for built-in ncnn Vulkan frame generation.
+$rifeModelDir = Join-Path $MsysDir 'clang64\share\azahar\models\rife-v4.6'
+New-Item -ItemType Directory -Path $rifeModelDir -Force | Out-Null
+foreach ($modelFile in @('flownet.param', 'flownet.bin')) {
+    $dest = Join-Path $rifeModelDir $modelFile
+    if (-not (Test-Path -LiteralPath $dest)) {
+        Write-Host "==> Downloading RIFE v4.6 $modelFile..." -ForegroundColor Cyan
+        & curl.exe -fSLsS "https://raw.githubusercontent.com/nihui/rife-ncnn-vulkan/master/models/rife-v4.6/$modelFile" -o $dest
+        if ($LASTEXITCODE -ne 0) {
+            throw "Failed to download RIFE v4.6 $modelFile"
+        }
+    }
 }
 
 Write-Host '==> Verifying installed tools:' -ForegroundColor Green

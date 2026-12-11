@@ -195,6 +195,8 @@ if (ENABLE_VULKAN)
         $<$<NOT:$<BOOL:${ENABLE_LIBRETRO}>>:renderer_vulkan/vk_present_window.h>
         $<$<NOT:$<BOOL:${ENABLE_LIBRETRO}>>:renderer_vulkan/vk_frame_gen.cpp>
         $<$<NOT:$<BOOL:${ENABLE_LIBRETRO}>>:renderer_vulkan/vk_frame_gen.h>
+        $<$<BOOL:${ENABLE_NCNN_RIFE}>:renderer_vulkan/vk_rife_ncnn.cpp>
+        $<$<BOOL:${ENABLE_NCNN_RIFE}>:renderer_vulkan/vk_rife_ncnn.h>
         renderer_vulkan/vk_render_manager.cpp
         renderer_vulkan/vk_render_manager.h
         renderer_vulkan/vk_shader_disk_cache.cpp
@@ -211,6 +213,10 @@ if (ENABLE_VULKAN)
         shader/generator/spv_fs_shader_gen.h
     )
     target_link_libraries(video_core PRIVATE vulkan-headers vma sirit SPIRV glslang)
+    if (ENABLE_NCNN_RIFE)
+        target_link_libraries(video_core PRIVATE ncnn)
+        target_compile_definitions(video_core PRIVATE ENABLE_NCNN_RIFE)
+    endif()
 endif()
 
 if(ENABLE_SDL2)

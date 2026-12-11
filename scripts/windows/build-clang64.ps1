@@ -142,12 +142,27 @@ try {
     }
     Write-Host "    Binary: $exePath" -ForegroundColor Green
 
+    # Copy RIFE v4.6 ncnn model next to azahar.exe if installed by setup-clang64.ps1.
+    $rifeModelSrc = Join-Path $MsysDir 'clang64\share\azahar\models\rife-v4.6'
+    if (Test-Path -LiteralPath (Join-Path $rifeModelSrc 'flownet.bin')) {
+        $exeModelDst = Join-Path (Split-Path -Parent $exePath) 'models\rife-v4.6'
+        New-Item -ItemType Directory -Path $exeModelDst -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $rifeModelSrc 'flownet.param') -Destination $exeModelDst -Force
+        Copy-Item -LiteralPath (Join-Path $rifeModelSrc 'flownet.bin') -Destination $exeModelDst -Force
+    }
+
     # 4. Optional portable bundle (runs windeployqt + copies DLLs into build-clang64\bundle\).
     if ($Bundle) {
         Write-Host '==> Bundling standalone portable folder...' -ForegroundColor Cyan
         & cmake.exe --build $buildPath --target bundle
         if ($LASTEXITCODE -ne 0) {
             throw "Bundle target failed with exit code $LASTEXITCODE"
+        }
+        if (Test-Path -LiteralPath (Join-Path $rifeModelSrc 'flownet.bin')) {
+            $bundleModelDst = Join-Path $buildPath 'bundle\models\rife-v4.6'
+            New-Item -ItemType Directory -Path $bundleModelDst -Force | Out-Null
+            Copy-Item -LiteralPath (Join-Path $rifeModelSrc 'flownet.param') -Destination $bundleModelDst -Force
+            Copy-Item -LiteralPath (Join-Path $rifeModelSrc 'flownet.bin') -Destination $bundleModelDst -Force
         }
         $bundleExe = Join-Path $buildPath 'bundle\azahar.exe'
         Write-Host "    Portable bundle: $bundleExe" -ForegroundColor Green

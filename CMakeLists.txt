@@ -453,6 +453,19 @@ endif()
 # Use system tsl::robin_map if available (otherwise we fallback to version bundled with dynarmic)
 find_package(tsl-robin-map QUIET)
 
+option(ENABLE_NCNN_RIFE "Enable built-in RIFE neural frame generation via ncnn (Vulkan)" ON)
+if (ENABLE_VULKAN AND ENABLE_NCNN_RIFE AND NOT ENABLE_LIBRETRO)
+    find_package(ncnn QUIET)
+    if (ncnn_FOUND)
+        message(STATUS "Found ncnn: enabling built-in RIFE neural frame generation")
+    else()
+        message(STATUS "ncnn not found: built-in RIFE neural frame generation disabled")
+        set(ENABLE_NCNN_RIFE OFF)
+    endif()
+else()
+    set(ENABLE_NCNN_RIFE OFF)
+endif()
+
 # Platform-specific library requirements
 # ======================================
 

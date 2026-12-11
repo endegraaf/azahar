@@ -28,6 +28,12 @@ set(SHADER_FILES
     vulkan_fg_luma.comp
     vulkan_fg_flow.comp
     vulkan_fg_present.frag
+    rife/rife_preproc.comp
+    rife/rife_postproc.comp
+    rife/rife_v4_timestep.comp
+    rife/warp.comp
+    rife/warp_pack4.comp
+    rife/warp_pack8.comp
     vulkan_blit_depth_stencil.frag
     vulkan_cursor.frag
     vulkan_cursor.vert

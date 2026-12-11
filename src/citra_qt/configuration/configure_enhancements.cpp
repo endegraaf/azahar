@@ -31,6 +31,18 @@ ConfigureEnhancements::ConfigureEnhancements(QWidget* parent)
     ui->antialiasing_combobox->setEnabled(hardware_graphics);
     ui->builtin_frame_gen_combobox->setEnabled(graphics_api == Settings::GraphicsAPI::Vulkan);
 
+#ifndef ENABLE_NCNN_RIFE
+    if (QListView* fg_view = qobject_cast<QListView*>(ui->builtin_frame_gen_combobox->view())) {
+        const int base = Settings::IsConfiguringGlobal() ? 0 : 1; // offset for "Use global"
+        for (int idx : {base + 4, base + 5}) {
+            if (idx < ui->builtin_frame_gen_combobox->count()) {
+                fg_view->setRowHidden(idx, true);
+                ui->builtin_frame_gen_combobox->setItemData(idx, 0, Qt::UserRole - 1);
+            }
+        }
+    }
+#endif
+
     if (Settings::IsConfiguringGlobal()) {
         connect(ui->builtin_frame_gen_combobox, qOverload<int>(&QComboBox::currentIndexChanged),
                 this, [this](int idx) {

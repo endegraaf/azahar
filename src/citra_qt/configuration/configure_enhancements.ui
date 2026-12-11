@@ -352,6 +352,16 @@
              <string>Motion Blend (2x, ultra-light)</string>
             </property>
            </item>
+           <item>
+            <property name="text">
+             <string>RIFE Neural — Fast (ncnn Vulkan, 2x)</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>RIFE Neural — Quality (ncnn Vulkan, 2x)</string>
+            </property>
+           </item>
           </widget>
          </item>
         </layout>

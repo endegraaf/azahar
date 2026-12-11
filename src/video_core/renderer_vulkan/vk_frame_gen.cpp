@@ -6,6 +6,7 @@
 #include <array>
 
 #include "common/logging/log.h"
+#include "common/settings.h"
 #include "video_core/host_shaders/full_screen_triangle_vert.h"
 #include "video_core/host_shaders/vulkan_fg_flow_comp.h"
 #include "video_core/host_shaders/vulkan_fg_luma_comp.h"
@@ -99,6 +100,10 @@ FrameGenVulkan::FrameGenVulkan(const Instance& instance_, Scheduler& scheduler_,
 
 FrameGenVulkan::~FrameGenVulkan() {
     scheduler.Finish();
+#ifdef ENABLE_NCNN_RIFE
+    DestroyRifeResources();
+    rife.reset();
+#endif
     DestroyResources();
 
     const vk::Device device = instance.GetDevice();
@@ -329,13 +334,13 @@ void FrameGenVulkan::CreateLayoutsAndPipelines(vk::RenderPass present_renderpass
                                })
                            .value;
 
-    // Pre-allocate all 16 descriptor sets once.
+    // Pre-allocate all descriptor sets once (16 base + 2 RIFE present sets).
     const std::array<vk::DescriptorPoolSize, 2> pool_sizes{{
-        {vk::DescriptorType::eCombinedImageSampler, 6 * 1 + 6 * 3 + 4 * 3},
+        {vk::DescriptorType::eCombinedImageSampler, 6 * 1 + 6 * 3 + 6 * 3},
         {vk::DescriptorType::eStorageImage, 6 * 1 + 6 * 1},
     }};
     descriptor_pool = device.createDescriptorPool({
-        .maxSets = 16,
+        .maxSets = 18,
         .poolSizeCount = static_cast<u32>(pool_sizes.size()),
         .pPoolSizes = pool_sizes.data(),
     });
@@ -378,6 +383,17 @@ void FrameGenVulkan::CreateLayoutsAndPipelines(vk::RenderPass present_renderpass
             present_sets[slot][lvl] = alloc_present[slot * 2 + lvl];
         }
     }
+#ifdef ENABLE_NCNN_RIFE
+    std::array<vk::DescriptorSetLayout, 2> rife_present_layouts{present_set_layout,
+                                                                present_set_layout};
+    const auto alloc_rife = device.allocateDescriptorSets({
+        .descriptorPool = descriptor_pool,
+        .descriptorSetCount = static_cast<u32>(rife_present_layouts.size()),
+        .pSetLayouts = rife_present_layouts.data(),
+    });
+    rife_present_sets[0] = alloc_rife[0];
+    rife_present_sets[1] = alloc_rife[1];
+#endif
 }
 
 FrameGenVulkan::ImageResource FrameGenVulkan::CreateImage(u32 width, u32 height, vk::Format format,
@@ -486,6 +502,11 @@ void FrameGenVulkan::EnsureResources(u32 width, u32 height, vk::Format format) {
     res_height = height;
     res_format = format;
     UpdateDescriptorSets();
+#ifdef ENABLE_NCNN_RIFE
+    if (rife_out_img.view) {
+        UpdateRifeDescriptorSets();
+    }
+#endif
     LOG_INFO(Render_Vulkan, "FrameGenVulkan initialized at {}x{} (pyramid {}x{} -> {}x{} -> {}x{})",
              width, height, flow[0].width, flow[0].height, flow[1].width, flow[1].height,
              flow[2].width, flow[2].height);
@@ -631,7 +652,358 @@ void FrameGenVulkan::InvalidateHistory() noexcept {
     has_valid_prev = false;
     has_valid_luma[0] = false;
     has_valid_luma[1] = false;
+#ifdef ENABLE_NCNN_RIFE
+    has_valid_rife[0] = false;
+    has_valid_rife[1] = false;
+#endif
 }
+
+#ifdef ENABLE_NCNN_RIFE
+FrameGenVulkan::BufferResource FrameGenVulkan::CreateStagingBuffer(std::size_t size,
+                                                                   vk::BufferUsageFlags usage,
+                                                                   bool for_readback) {
+    BufferResource res{};
+    res.size = size;
+
+    const vk::BufferCreateInfo buf_info{
+        .size = size,
+        .usage = usage,
+        .sharingMode = vk::SharingMode::eExclusive,
+    };
+    const VmaAllocationCreateInfo alloc_info{
+        .flags = static_cast<VmaAllocationCreateFlags>(
+            VMA_ALLOCATION_CREATE_MAPPED_BIT |
+            (for_readback ? VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT
+                          : VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT)),
+        .usage = VMA_MEMORY_USAGE_AUTO,
+    };
+
+    VkBuffer raw_buf{};
+    VmaAllocationInfo vma_info{};
+    const VkBufferCreateInfo raw_info = static_cast<VkBufferCreateInfo>(buf_info);
+    const VkResult result = vmaCreateBuffer(instance.GetAllocator(), &raw_info, &alloc_info,
+                                            &raw_buf, &res.allocation, &vma_info);
+    if (result != VK_SUCCESS) {
+        LOG_CRITICAL(Render_Vulkan, "FrameGenVulkan failed to allocate {} byte staging buffer: {}",
+                     size, result);
+        return {};
+    }
+    res.buffer = vk::Buffer{raw_buf};
+    res.mapped = static_cast<u8*>(vma_info.pMappedData);
+    return res;
+}
+
+void FrameGenVulkan::DestroyBuffer(BufferResource& res) {
+    if (res.buffer) {
+        vmaDestroyBuffer(instance.GetAllocator(), res.buffer, res.allocation);
+        res.buffer = vk::Buffer{};
+        res.allocation = nullptr;
+        res.mapped = nullptr;
+        res.size = 0;
+    }
+}
+
+void FrameGenVulkan::DestroyRifeResources() {
+    DestroyImage(rife_down_img);
+    DestroyImage(rife_out_img);
+    DestroyBuffer(rife_readback_buf);
+    DestroyBuffer(rife_upload_buf);
+    rife_rgb_slots[0].clear();
+    rife_rgb_slots[1].clear();
+    rife_rgb_out.clear();
+    rife_width = 0;
+    rife_height = 0;
+    has_valid_rife[0] = false;
+    has_valid_rife[1] = false;
+}
+
+void FrameGenVulkan::UpdateRifeDescriptorSets() {
+    if (!history[0].view || !history[1].view || !rife_out_img.view) {
+        return;
+    }
+    const vk::Device device = instance.GetDevice();
+    for (u32 slot = 0; slot < 2; ++slot) {
+        const u32 prev_slot = 1 - slot;
+        const vk::DescriptorImageInfo prev_frame_info{
+            .sampler = linear_sampler,
+            .imageView = history[prev_slot].view,
+            .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+        };
+        const vk::DescriptorImageInfo curr_frame_info{
+            .sampler = linear_sampler,
+            .imageView = history[slot].view,
+            .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+        };
+        const vk::DescriptorImageInfo rife_tex_info{
+            .sampler = linear_sampler,
+            .imageView = rife_out_img.view,
+            .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+        };
+        const std::array<vk::WriteDescriptorSet, 3> writes{{
+            {
+                .dstSet = rife_present_sets[slot],
+                .dstBinding = 0,
+                .descriptorCount = 1,
+                .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+                .pImageInfo = &prev_frame_info,
+            },
+            {
+                .dstSet = rife_present_sets[slot],
+                .dstBinding = 1,
+                .descriptorCount = 1,
+                .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+                .pImageInfo = &curr_frame_info,
+            },
+            {
+                .dstSet = rife_present_sets[slot],
+                .dstBinding = 2,
+                .descriptorCount = 1,
+                .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+                .pImageInfo = &rife_tex_info,
+            },
+        }};
+        device.updateDescriptorSets(writes, {});
+    }
+}
+
+bool FrameGenVulkan::EnsureRifeReady(u32 frame_width, u32 frame_height, u32 mode) {
+    if (!rife_init_attempted) {
+        rife_init_attempted = true;
+        rife = std::make_unique<RifeNcnn>(
+            static_cast<int>(Settings::values.physical_device.GetValue()));
+        rife_ready = rife->Initialize();
+    }
+    if (!rife_ready) {
+        return false;
+    }
+
+    // Cap RIFE inference resolution to keep medium-spec GPUs well within the 16.6 ms 60 Hz budget,
+    // while preserving full-resolution static 3DS HUD/UI via the composite shader.
+    const u32 max_w = (mode == 4) ? 640u : 960u;
+    const u32 max_h = (mode == 4) ? 360u : 540u;
+    u32 rw = frame_width;
+    u32 rh = frame_height;
+    if (rw > max_w || rh > max_h) {
+        const f32 scale = std::min(static_cast<f32>(max_w) / static_cast<f32>(rw),
+                                   static_cast<f32>(max_h) / static_cast<f32>(rh));
+        rw = std::max<u32>(32u, static_cast<u32>(static_cast<f32>(rw) * scale) & ~1u);
+        rh = std::max<u32>(32u, static_cast<u32>(static_cast<f32>(rh) * scale) & ~1u);
+    }
+
+    if (rw == rife_width && rh == rife_height && rife_down_img.image && rife_out_img.image) {
+        return true;
+    }
+
+    scheduler.Finish();
+    DestroyRifeResources();
+
+    rife_down_img = CreateImage(
+        rw, rh, vk::Format::eR8G8B8A8Unorm,
+        vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eTransferSrc);
+    rife_out_img =
+        CreateImage(rw, rh, vk::Format::eR8G8B8A8Unorm,
+                    vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled);
+
+    const std::size_t rgba_bytes = static_cast<std::size_t>(rw) * rh * 4u;
+    const std::size_t rgb_bytes = static_cast<std::size_t>(rw) * rh * 3u;
+    rife_readback_buf =
+        CreateStagingBuffer(rgba_bytes, vk::BufferUsageFlagBits::eTransferDst, true);
+    rife_upload_buf =
+        CreateStagingBuffer(rgba_bytes, vk::BufferUsageFlagBits::eTransferSrc, false);
+    rife_rgb_slots[0].resize(rgb_bytes);
+    rife_rgb_slots[1].resize(rgb_bytes);
+    rife_rgb_out.resize(rgb_bytes);
+
+    rife_width = rw;
+    rife_height = rh;
+    UpdateRifeDescriptorSets();
+    LOG_INFO(Render_Vulkan, "RIFE ncnn working resolution: {}x{} (window {}x{}, mode={})", rw, rh,
+             frame_width, frame_height, mode);
+    return rife_down_img.image && rife_out_img.image && rife_readback_buf.mapped &&
+           rife_upload_buf.mapped;
+}
+
+bool FrameGenVulkan::RunRifeFrame(Frame* frame, vk::RenderPass renderpass, u32 next_slot,
+                                  u32 prev_slot, bool had_curr) {
+    const u32 rw = rife_width;
+    const u32 rh = rife_height;
+
+    // 1. Copy full-res real frame into history[next_slot] AND GPU-blit down to RGBA8 rife_down_img.
+    scheduler.Record([this, frame, next_slot, rw, rh](vk::CommandBuffer cmdbuf) {
+        const vk::MemoryBarrier pre_copy_barrier{
+            .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+            .dstAccessMask = vk::AccessFlagBits::eTransferRead,
+        };
+        cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eColorAttachmentOutput,
+                               vk::PipelineStageFlagBits::eTransfer, {}, pre_copy_barrier, {}, {});
+
+        TransitionImage(cmdbuf, history[next_slot].image, history[next_slot].layout,
+                        vk::ImageLayout::eTransferDstOptimal,
+                        vk::PipelineStageFlagBits::eFragmentShader |
+                            vk::PipelineStageFlagBits::eComputeShader,
+                        vk::AccessFlagBits::eShaderRead, vk::PipelineStageFlagBits::eTransfer,
+                        vk::AccessFlagBits::eTransferWrite);
+
+        const vk::ImageCopy copy_region{
+            .srcSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+            .srcOffset = {0, 0, 0},
+            .dstSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+            .dstOffset = {0, 0, 0},
+            .extent = {frame->width, frame->height, 1},
+        };
+        cmdbuf.copyImage(frame->image, vk::ImageLayout::eTransferSrcOptimal,
+                         history[next_slot].image, vk::ImageLayout::eTransferDstOptimal,
+                         copy_region);
+
+        TransitionImage(cmdbuf, history[next_slot].image, history[next_slot].layout,
+                        vk::ImageLayout::eShaderReadOnlyOptimal,
+                        vk::PipelineStageFlagBits::eTransfer, vk::AccessFlagBits::eTransferWrite,
+                        vk::PipelineStageFlagBits::eFragmentShader,
+                        vk::AccessFlagBits::eShaderRead);
+
+        TransitionImage(cmdbuf, rife_down_img.image, rife_down_img.layout,
+                        vk::ImageLayout::eTransferDstOptimal,
+                        vk::PipelineStageFlagBits::eTransfer, vk::AccessFlagBits::eTransferRead,
+                        vk::PipelineStageFlagBits::eTransfer, vk::AccessFlagBits::eTransferWrite);
+
+        const vk::ImageBlit blit_region{
+            .srcSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+            .srcOffsets = std::array<vk::Offset3D, 2>{
+                vk::Offset3D{0, 0, 0},
+                vk::Offset3D{static_cast<s32>(frame->width), static_cast<s32>(frame->height), 1}},
+            .dstSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+            .dstOffsets = std::array<vk::Offset3D, 2>{
+                vk::Offset3D{0, 0, 0},
+                vk::Offset3D{static_cast<s32>(rw), static_cast<s32>(rh), 1}},
+        };
+        cmdbuf.blitImage(frame->image, vk::ImageLayout::eTransferSrcOptimal, rife_down_img.image,
+                         vk::ImageLayout::eTransferDstOptimal, blit_region, vk::Filter::eLinear);
+
+        TransitionImage(cmdbuf, rife_down_img.image, rife_down_img.layout,
+                        vk::ImageLayout::eTransferSrcOptimal,
+                        vk::PipelineStageFlagBits::eTransfer, vk::AccessFlagBits::eTransferWrite,
+                        vk::PipelineStageFlagBits::eTransfer, vk::AccessFlagBits::eTransferRead);
+
+        const vk::BufferImageCopy readback_region{
+            .bufferOffset = 0,
+            .bufferRowLength = 0,
+            .bufferImageHeight = 0,
+            .imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+            .imageOffset = {0, 0, 0},
+            .imageExtent = {rw, rh, 1},
+        };
+        cmdbuf.copyImageToBuffer(rife_down_img.image, vk::ImageLayout::eTransferSrcOptimal,
+                                 rife_readback_buf.buffer, readback_region);
+    });
+
+    // Wait for the lightweight downscale + readback copy to finish.
+    scheduler.Finish();
+    vmaInvalidateAllocation(instance.GetAllocator(), rife_readback_buf.allocation, 0,
+                            rife_readback_buf.size);
+
+    // Pack RGBA8 -> RGB8 for ncnn RIFE.
+    const std::size_t pixel_count = static_cast<std::size_t>(rw) * rh;
+    const u8* src_rgba = rife_readback_buf.mapped;
+    u8* dst_rgb = rife_rgb_slots[next_slot].data();
+    for (std::size_t i = 0; i < pixel_count; ++i) {
+        dst_rgb[i * 3 + 0] = src_rgba[i * 4 + 0];
+        dst_rgb[i * 3 + 1] = src_rgba[i * 4 + 1];
+        dst_rgb[i * 3 + 2] = src_rgba[i * 4 + 2];
+    }
+
+    const bool can_run = had_curr && has_valid_rife[prev_slot];
+    has_valid_rife[next_slot] = true;
+    if (!can_run) {
+        return false;
+    }
+
+    // 2. Run RIFE v4.6 neural interpolation on the Vulkan GPU via ncnn.
+    if (!rife->Process(rife_rgb_slots[prev_slot].data(), rife_rgb_slots[next_slot].data(), rw, rh,
+                       0.5f, rife_rgb_out.data())) {
+        return false;
+    }
+
+    // Unpack RGB8 -> RGBA8 into mapped upload staging buffer.
+    const u8* out_rgb = rife_rgb_out.data();
+    u8* dst_rgba = rife_upload_buf.mapped;
+    for (std::size_t i = 0; i < pixel_count; ++i) {
+        dst_rgba[i * 4 + 0] = out_rgb[i * 3 + 0];
+        dst_rgba[i * 4 + 1] = out_rgb[i * 3 + 1];
+        dst_rgba[i * 4 + 2] = out_rgb[i * 3 + 2];
+        dst_rgba[i * 4 + 3] = 255;
+    }
+    vmaFlushAllocation(instance.GetAllocator(), rife_upload_buf.allocation, 0, rife_upload_buf.size);
+
+    // 3. Upload interpolated frame and composite with full-res static HUD preservation.
+    scheduler.Record([this, frame, renderpass, next_slot, rw, rh](vk::CommandBuffer cmdbuf) {
+        TransitionImage(cmdbuf, rife_out_img.image, rife_out_img.layout,
+                        vk::ImageLayout::eTransferDstOptimal,
+                        vk::PipelineStageFlagBits::eFragmentShader,
+                        vk::AccessFlagBits::eShaderRead, vk::PipelineStageFlagBits::eTransfer,
+                        vk::AccessFlagBits::eTransferWrite);
+
+        const vk::BufferImageCopy upload_region{
+            .bufferOffset = 0,
+            .bufferRowLength = 0,
+            .bufferImageHeight = 0,
+            .imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+            .imageOffset = {0, 0, 0},
+            .imageExtent = {rw, rh, 1},
+        };
+        cmdbuf.copyBufferToImage(rife_upload_buf.buffer, rife_out_img.image,
+                                 vk::ImageLayout::eTransferDstOptimal, upload_region);
+
+        TransitionImage(cmdbuf, rife_out_img.image, rife_out_img.layout,
+                        vk::ImageLayout::eShaderReadOnlyOptimal,
+                        vk::PipelineStageFlagBits::eTransfer, vk::AccessFlagBits::eTransferWrite,
+                        vk::PipelineStageFlagBits::eFragmentShader,
+                        vk::AccessFlagBits::eShaderRead);
+
+        const vk::ClearValue clear_val{};
+        const vk::RenderPassBeginInfo rp_begin{
+            .renderPass = renderpass,
+            .framebuffer = frame->framebuffer,
+            .renderArea = {.offset = {0, 0}, .extent = {frame->width, frame->height}},
+            .clearValueCount = 1,
+            .pClearValues = &clear_val,
+        };
+        cmdbuf.beginRenderPass(rp_begin, vk::SubpassContents::eInline);
+        cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, present_pipeline);
+        cmdbuf.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, present_pipeline_layout, 0,
+                                  rife_present_sets[next_slot], {});
+
+        const vk::Viewport viewport{
+            .x = 0.0f,
+            .y = 0.0f,
+            .width = static_cast<f32>(frame->width),
+            .height = static_cast<f32>(frame->height),
+            .minDepth = 0.0f,
+            .maxDepth = 1.0f,
+        };
+        const vk::Rect2D scissor{
+            .offset = {0, 0},
+            .extent = {frame->width, frame->height},
+        };
+        cmdbuf.setViewport(0, viewport);
+        cmdbuf.setScissor(0, scissor);
+
+        const PresentPushConstants pc{
+            .tex_scale = {1.0f, 1.0f},
+            .tex_offset = {0.0f, 0.0f},
+            .alpha = 0.5f,
+            .mode = 3, // RIFE composite with full-res static HUD preservation
+            .inv_flow_size = {1.0f / static_cast<f32>(rw), 1.0f / static_cast<f32>(rh)},
+        };
+        cmdbuf.pushConstants(present_pipeline_layout,
+                             vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment,
+                             0, sizeof(pc), &pc);
+        cmdbuf.draw(3, 1, 0, 0);
+        cmdbuf.endRenderPass();
+    });
+
+    return true;
+}
+#endif // ENABLE_NCNN_RIFE
 
 bool FrameGenVulkan::OnNewRealFrame(Frame* frame, vk::RenderPass renderpass, vk::Format format,
                                     u32 mode) {
@@ -644,6 +1016,25 @@ bool FrameGenVulkan::OnNewRealFrame(Frame* frame, vk::RenderPass renderpass, vk:
     const bool had_curr = has_valid_curr;
     const u32 prev_slot = curr_slot;
     const u32 next_slot = had_curr ? (1 - curr_slot) : 0;
+
+#ifdef ENABLE_NCNN_RIFE
+    if (mode == 4 || mode == 5) {
+        if (EnsureRifeReady(frame->width, frame->height, mode)) {
+            curr_slot = next_slot;
+            has_valid_curr = true;
+            has_valid_prev = had_curr;
+            has_valid_luma[next_slot] = false;
+            return RunRifeFrame(frame, renderpass, next_slot, prev_slot, had_curr);
+        }
+        // Fallback gracefully to built-in Optical Flow (Quality) if RIFE model/GPU unavailable.
+        mode = 1;
+    }
+#else
+    if (mode == 4 || mode == 5) {
+        mode = 1;
+    }
+#endif
+
     const bool use_optical_flow = (mode == 1 || mode == 2);
     const u32 target_flow_lvl = (mode == 1) ? 0 : 1; // 0 = 1/2 res (Quality), 1 = 1/4 res (Fast)
     const bool need_prev_luma_backfill = use_optical_flow && had_curr && !has_valid_luma[prev_slot];

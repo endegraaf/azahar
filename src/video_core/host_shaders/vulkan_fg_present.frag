@@ -15,7 +15,7 @@ layout(push_constant) uniform PushConstants {
     vec2 tex_scale;
     vec2 tex_offset;
     float alpha;
-    int mode; // 0 = passthrough (curr), 1 = optical flow, 2 = motion blend
+    int mode; // 0 = passthrough (curr), 1 = optical flow, 2 = motion blend, 3 = RIFE composite
     vec2 inv_flow_size;
 };
 
@@ -34,9 +34,18 @@ void main() {
     vec4 prev = texture(prev_frame, texcoord);
     float zero_diff = length(curr.rgb - prev.rgb);
 
-    // Static HUD / UI / black border preservation.
+    // Static HUD / UI / black border preservation at full native resolution.
     if (zero_diff < 0.012) {
         color = curr;
+        return;
+    }
+
+    if (mode == 3) {
+        // RIFE neural interpolated frame bound in flow_tex (binding 2), composited with
+        // full-res static HUD preservation and smooth blending near static/moving edges.
+        vec3 rife_rgb = texture(flow_tex, texcoord).rgb;
+        float motion_mask = smoothstep(0.012, 0.045, zero_diff);
+        color = vec4(mix(curr.rgb, rife_rgb, motion_mask), 1.0);
         return;
     }
 

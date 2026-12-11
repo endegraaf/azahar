@@ -582,8 +582,9 @@ struct Values {
     SwitchableSetting<bool> lsfg_performance_mode{false, "lsfg_performance_mode"};
     Setting<std::string> lsfg_dll_path{"", "lsfg_dll_path"};
     Setting<std::string> lsfg_exe_path{"", "lsfg_exe_path"};
-    // 0 = Off, 1 = Optical Flow (Quality, 2x), 2 = Optical Flow (Fast, 2x), 3 = Motion Blend (2x)
-    SwitchableSetting<u32, true> builtin_frame_gen{0, 0, 3, "builtin_frame_gen"};
+    // 0 = Off, 1 = Optical Flow (Quality, 2x), 2 = Optical Flow (Fast, 2x), 3 = Motion Blend (2x),
+    // 4 = RIFE Neural Fast (ncnn Vulkan, 2x), 5 = RIFE Neural Quality (ncnn Vulkan, 2x)
+    SwitchableSetting<u32, true> builtin_frame_gen{0, 0, 5, "builtin_frame_gen"};
     SwitchableSetting<bool> shaders_accurate_mul{true, Keys::shaders_accurate_mul};
 #ifdef ANDROID // TODO: Fuck this -OS
     SwitchableSetting<bool> use_vsync{false, Keys::use_vsync};
