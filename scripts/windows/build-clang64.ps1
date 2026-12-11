@@ -160,7 +160,12 @@ try {
     if ($Run) {
         $env:QT_PLUGIN_PATH = Join-Path $MsysDir 'clang64\share\qt6\plugins'
         Write-Host "==> Launching $exePath..." -ForegroundColor Cyan
-        Start-Process -FilePath $exePath
+        # Use UseShellExecute = $false so azahar.exe inherits our CLANG64 PATH & QT_PLUGIN_PATH.
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $exePath
+        $psi.WorkingDirectory = Split-Path -Parent $exePath
+        $psi.UseShellExecute = $false
+        [void][System.Diagnostics.Process]::Start($psi)
     }
 } finally {
     Pop-Location
