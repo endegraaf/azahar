@@ -1,3 +1,11 @@
+> # Note about this fork 
+>
+> **This fork of [Azahar](https://github.com/azahar-emu/azahar) has a different purpose, it's meant to play around with some optimizations** 
+> - It is not made or supported by the Azahar team; please do not report its problems to them.
+> - This branch (lsfg-vk-builtin) adds LSFG-VK Lossless Scaling, MSAA 2x/4x/8x, Vulkan post-processing shaders, BC-250 PGO tuning and native Windows Lossless Scaling (using [Lossless scaling dll](https://losslessscaling.com/)). 
+> - It's built by the workflow "Build Azahar (Linux Zen 2 + LSFG-VK & Windows)", which runs on every push to this branch, on v*-lsfg* tags, or when started manually.
+> **Licence:** GPL-3.0, like upstream (`LICENSE.txt`). No games, saves, keys or dumps are ever stored in this repo.
+
 ![Azahar Emulator](https://azahar-emu.org/resources/images/logo/azahar-name-and-logo.svg)
 
 ![Current Release](https://img.shields.io/github/v/release/azahar-emu/azahar?label=Current%20Release)
@@ -13,13 +21,6 @@
 The project continues the legacy of **Citra** and is actively developed by a community of contributors.
 
 *Azahar is not affiliated with or endorsed by Nintendo.*
-
-# Note about this fork 
-
-**This fork of Azahar has a different purpose, it's meant to play around with some optimizations** 
-- This branch (lsfg-vk-builtin) adds LSFG-VK Lossless Scaling, MSAA 2x/4x/8x, Vulkan post-processing shaders, BC-250 PGO tuning and native Windows Lossless Scaling (using [Lossless scaling dll](https://losslessscaling.com/)). 
-- It's built by the workflow "Build Azahar (Linux Zen 2 + LSFG-VK & Windows)", which runs on every push to this branch, on v*-lsfg* tags, or when started manually.
-
 
 
 # Installation
