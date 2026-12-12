@@ -14,6 +14,14 @@ The project continues the legacy of **Citra** and is actively developed by a com
 
 *Azahar is not affiliated with or endorsed by Nintendo.*
 
+# Note about this fork 
+
+**This fork of Azahar has a different purpose, it's meant to play around with some optimizations** 
+- This branch (lsfg-vk-builtin) adds LSFG-VK Lossless Scaling, MSAA 2x/4x/8x, Vulkan post-processing shaders, BC-250 PGO tuning and native Windows Lossless Scaling (using [Lossless scaling dll](https://losslessscaling.com/)). 
+- It's built by the workflow "Build Azahar (Linux Zen 2 + LSFG-VK & Windows)", which runs on every push to this branch, on v*-lsfg* tags, or when started manually.
+
+
+
 # Installation
 
 ### Windows
