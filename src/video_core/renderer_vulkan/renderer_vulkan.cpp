@@ -199,6 +199,62 @@ void RendererVulkan::PrepareRendertarget() {
     }
 }
 
+bool RendererVulkan::ApplyFrameInterpolation() {
+    if (!Settings::values.use_frame_interpolation.GetValue()) {
+        if (frame_interpolator) {
+            frame_interpolator->Reset();
+        }
+        return false;
+    }
+    if (!frame_interpolator) {
+        frame_interpolator = std::make_unique<FrameInterpolator>(instance, scheduler,
+                                                                 renderpass_cache, update_queue);
+    }
+
+    // SwapBuffers runs once per emulated VBlank (~60 Hz). A 30 FPS game only produces a new frame
+    // every other VBlank, so we delay output by one frame: when frame N arrives we show the frame
+    // halfway between N-1 and N, and on the following (duplicate) VBlank we show N itself.
+    constexpr u32 MAX_INTERVAL = 4; // down to 15 FPS; longer gaps are stalls, not a cadence
+    ++frame_interp_vblanks;
+    if (Core::PerfStats::game_frames_updated) {
+        const u32 scale = GetResolutionScaleFactor();
+        std::array<FrameInterpolator::ScreenInput, FrameInterpolator::NUM_SCREENS> inputs;
+        for (u32 i = 0; i < FrameInterpolator::NUM_SCREENS; ++i) {
+            inputs[i] = {
+                .view = screen_infos[i].image_view,
+                .texcoords = screen_infos[i].texcoords,
+                .native_width = screen_infos[i].texture.width,
+                .native_height = screen_infos[i].texture.height,
+                .scale = scale,
+            };
+        }
+        frame_interpolator->PushFrame(inputs);
+        frame_interp_interval =
+            frame_interp_vblanks <= MAX_INTERVAL ? frame_interp_vblanks : 1;
+        frame_interp_vblanks = 0;
+        frame_interp_step = 1;
+    } else {
+        ++frame_interp_step;
+    }
+    if (!frame_interpolator->HasFrame()) {
+        return false;
+    }
+
+    const bool interpolate = frame_interpolator->CanInterpolate() && frame_interp_interval > 1 &&
+                             frame_interp_step < frame_interp_interval;
+    if (interpolate) {
+        frame_interpolator->Synthesize(static_cast<float>(frame_interp_step) /
+                                       static_cast<float>(frame_interp_interval));
+    }
+
+    for (u32 i = 0; i < FrameInterpolator::NUM_SCREENS; ++i) {
+        screen_infos[i].image_view = interpolate ? frame_interpolator->OutputView(i)
+                                                 : frame_interpolator->CurrentView(i);
+        screen_infos[i].texcoords = Common::Rectangle<f32>(0.0f, 0.0f, 1.0f, 1.0f);
+    }
+    return true;
+}
+
 void RendererVulkan::PrepareDraw(Frame* frame, const Layout::FramebufferLayout& layout) {
     const auto sampler = present_samplers[!Settings::values.filter_mode.GetValue()];
     const auto present_set = present_heap.Commit();
@@ -250,8 +306,10 @@ void RendererVulkan::PrepareDraw(Frame* frame, const Layout::FramebufferLayout& 
 
 void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::FramebufferLayout& layout,
                                     bool flipped) {
-    const bool skip_duplicates = Settings::values.use_skip_duplicate_frames.GetValue() ||
-                                 Settings::values.use_lsfg.GetValue();
+    // Built-in frame interpolation needs every VBlank presented to show the in-between frames.
+    const bool skip_duplicates = !frame_interp_active &&
+                                 (Settings::values.use_skip_duplicate_frames.GetValue() ||
+                                  Settings::values.use_lsfg.GetValue());
     if (!skip_duplicates || Core::PerfStats::game_frames_updated) {
         Frame* frame = window.GetRenderFrame();
 
@@ -1174,6 +1232,7 @@ void RendererVulkan::SwapBuffers() {
     const Layout::FramebufferLayout& layout = render_window.GetFramebufferLayout();
     PrepareRendertarget();
     RenderScreenshot();
+    frame_interp_active = ApplyFrameInterpolation();
     isSecondaryWindow = false;
     RenderToWindow(main_present_window, layout, false);
 #ifndef ANDROID

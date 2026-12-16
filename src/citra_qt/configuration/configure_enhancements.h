@@ -48,6 +48,7 @@ private:
     ConfigurationShared::CheckState async_custom_loading;
     ConfigurationShared::CheckState disable_right_eye_render;
     ConfigurationShared::CheckState use_lsfg;
+    ConfigurationShared::CheckState use_frame_interpolation;
     ConfigurationShared::CheckState lsfg_performance_mode;
     QColor bg_color;
 };

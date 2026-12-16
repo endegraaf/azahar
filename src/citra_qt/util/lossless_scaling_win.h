@@ -29,6 +29,9 @@ QString LocateExecutable(const QString& custom_path = {});
 /// Returns true if LosslessScaling.exe is currently running.
 bool IsRunning();
 
+/// Returns true if LosslessScaling.exe currently has a visible scaling overlay window active.
+bool IsScalingActive();
+
 /// Returns true if %LOCALAPPDATA%\Lossless Scaling\Settings.xml has AutoScale=true for azahar.exe.
 bool IsAutoScaleEnabledForAzahar();
 
@@ -40,6 +43,15 @@ bool LaunchIfNeeded(const QString& custom_path = {});
 /// Sends the default Lossless Scaling toggle hotkey (Ctrl+Alt+S) via Win32 SendInput.
 /// If target_window is non-null, brings it to the foreground first.
 bool SendToggleHotkey(QWidget* target_window = nullptr);
+
+/// Activates Lossless Scaling on target_window only if scaling is not already active and
+/// target_window is visible, enabled (not modal-blocked), and in the foreground.
+bool ActivateOnWindow(QWidget* target_window);
+
+/// If Lossless Scaling is currently active, sends the toggle hotkey to deactivate it and waits
+/// briefly (up to wait_timeout_ms) for the overlay window to close.
+/// Returns true if scaling was active and deactivation was requested.
+bool DeactivateIfActive(int wait_timeout_ms = 350);
 
 } // namespace LosslessScalingWin
 

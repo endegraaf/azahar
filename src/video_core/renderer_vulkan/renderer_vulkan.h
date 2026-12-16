@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <memory>
+
 #include "common/common_types.h"
 #include "common/math_util.h"
 #include "video_core/renderer_base.h"
@@ -13,6 +15,7 @@
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_present_window.h"
 #endif
+#include "video_core/renderer_vulkan/vk_frame_interpolator.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_render_manager.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -92,6 +95,9 @@ private:
     void CreateScreenTextures();
     void ConfigureRenderPipeline();
     void PrepareRendertarget();
+    /// Runs built-in frame interpolation and redirects screen_infos to its output.
+    /// Returns true when the presenter must present this VBlank even without a new game frame.
+    bool ApplyFrameInterpolation();
     void LimitFramesAheadOfGpu() override;
     void RenderScreenshot();
     void RenderScreenshotWithStagingCopy();
@@ -155,6 +161,12 @@ private:
     bool secondaryWindowEnabled;
     bool screenRendered;
     u64 previous_game_frame_tick{};
+
+    std::unique_ptr<FrameInterpolator> frame_interpolator;
+    bool frame_interp_active = false;
+    u32 frame_interp_vblanks = 0;   ///< VBlanks since the last new game frame
+    u32 frame_interp_interval = 1;  ///< VBlanks between the last two game frames
+    u32 frame_interp_step = 0;      ///< VBlanks presented since the last new game frame
 };
 
 } // namespace Vulkan

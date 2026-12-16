@@ -9,6 +9,7 @@
 #include <array>
 #include <cwchar>
 #include <string>
+#include <vector>
 
 #include <QCoreApplication>
 #include <QDir>
@@ -68,6 +69,53 @@ void CollectLibrariesFromVdf(const QString& vdf_path, QStringList& libraries) {
     }
 }
 
+std::vector<DWORD> FindLosslessScalingPids() {
+    std::vector<DWORD> pids;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        return pids;
+    }
+
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+
+    if (Process32FirstW(snapshot, &entry)) {
+        do {
+            if (_wcsicmp(entry.szExeFile, L"LosslessScaling.exe") == 0) {
+                pids.push_back(entry.th32ProcessID);
+            }
+        } while (Process32NextW(snapshot, &entry));
+    }
+
+    CloseHandle(snapshot);
+    return pids;
+}
+
+bool IsIgnoredHelperClass(const wchar_t* class_name) {
+    if (class_name[0] == L'\0') {
+        return true;
+    }
+    // WPF GUI windows (main settings UI, menus, tooltips) always use HwndWrapper[...].
+    if (_wcsnicmp(class_name, L"HwndWrapper", 11) == 0) {
+        return true;
+    }
+    // Standard Win32 dialog/tooltip/IME/GDI+ helper classes are not the DirectX scaling overlay.
+    static constexpr std::array<const wchar_t*, 6> ignored_classes = {
+        L"#32770",
+        L"IME",
+        L"MSCTFIME UI",
+        L"CiceroUIWndFrame",
+        L"GDI+ Hook Window Class",
+        L"tooltips_class32",
+    };
+    for (const wchar_t* ignored : ignored_classes) {
+        if (_wcsicmp(class_name, ignored) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 QString LocateExecutable(const QString& custom_path) {
@@ -123,26 +171,64 @@ QString LocateExecutable(const QString& custom_path) {
 }
 
 bool IsRunning() {
-    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snapshot == INVALID_HANDLE_VALUE) {
+    return !FindLosslessScalingPids().empty();
+}
+
+bool IsScalingActive() {
+    const std::vector<DWORD> pids = FindLosslessScalingPids();
+    if (pids.empty()) {
         return false;
     }
 
-    PROCESSENTRY32W entry{};
-    entry.dwSize = sizeof(entry);
+    struct EnumContext {
+        const std::vector<DWORD>* pids;
+        bool overlay_found = false;
+    };
 
-    bool found = false;
-    if (Process32FirstW(snapshot, &entry)) {
-        do {
-            if (_wcsicmp(entry.szExeFile, L"LosslessScaling.exe") == 0) {
-                found = true;
-                break;
+    EnumContext ctx{&pids, false};
+    EnumWindows(
+        [](HWND hwnd, LPARAM lparam) -> BOOL {
+            auto* context = reinterpret_cast<EnumContext*>(lparam);
+            DWORD window_pid = 0;
+            GetWindowThreadProcessId(hwnd, &window_pid);
+
+            bool matches_pid = false;
+            for (DWORD pid : *context->pids) {
+                if (window_pid == pid) {
+                    matches_pid = true;
+                    break;
+                }
             }
-        } while (Process32NextW(snapshot, &entry));
-    }
+            if (!matches_pid) {
+                return TRUE;
+            }
 
-    CloseHandle(snapshot);
-    return found;
+            if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) {
+                return TRUE;
+            }
+
+            RECT rect{};
+            if (!GetWindowRect(hwnd, &rect)) {
+                return TRUE;
+            }
+            const int width = rect.right - rect.left;
+            const int height = rect.bottom - rect.top;
+            if (width < 100 || height < 100) {
+                return TRUE;
+            }
+
+            wchar_t class_name[256]{};
+            GetClassNameW(hwnd, class_name, static_cast<int>(std::size(class_name)));
+            if (IsIgnoredHelperClass(class_name)) {
+                return TRUE;
+            }
+
+            context->overlay_found = true;
+            return FALSE;
+        },
+        reinterpret_cast<LPARAM>(&ctx));
+
+    return ctx.overlay_found;
 }
 
 bool IsAutoScaleEnabledForAzahar() {
@@ -285,6 +371,79 @@ bool SendToggleHotkey(QWidget* target_window) {
     }
 
     LOG_INFO(Frontend, "Sent Lossless Scaling toggle hotkey (Ctrl+Alt+S)");
+    return true;
+}
+
+bool ActivateOnWindow(QWidget* target_window) {
+    if (!IsRunning()) {
+        LOG_WARNING(Frontend,
+                    "Skipped Lossless Scaling activation: LosslessScaling.exe is not running");
+        return false;
+    }
+
+    if (IsScalingActive()) {
+        LOG_INFO(Frontend, "Lossless Scaling overlay is already active; skipping activation");
+        return true;
+    }
+
+    if (target_window == nullptr) {
+        return false;
+    }
+
+    QWidget* top_level = target_window->window();
+    if (top_level == nullptr || !top_level->isVisible()) {
+        return false;
+    }
+
+    HWND target_hwnd = reinterpret_cast<HWND>(top_level->winId());
+    if (target_hwnd == nullptr || !IsWindowVisible(target_hwnd) || IsIconic(target_hwnd) ||
+        !IsWindowEnabled(target_hwnd)) {
+        LOG_INFO(Frontend,
+                 "Skipped Lossless Scaling activation: target window is hidden, minimized, or "
+                 "blocked by a modal dialog");
+        return false;
+    }
+
+    top_level->raise();
+    top_level->activateWindow();
+    SetForegroundWindow(target_hwnd);
+
+    // Ensure the game window actually owns foreground focus before firing the hotkey so
+    // Lossless Scaling cannot latch onto a modal dialog or another application.
+    HWND foreground_hwnd = GetForegroundWindow();
+    if (foreground_hwnd != target_hwnd && GetAncestor(foreground_hwnd, GA_ROOT) != target_hwnd) {
+        LOG_INFO(Frontend,
+                 "Skipped Lossless Scaling activation: target window did not acquire foreground");
+        return false;
+    }
+
+    return SendToggleHotkey(nullptr);
+}
+
+bool DeactivateIfActive(int wait_timeout_ms) {
+    if (!IsScalingActive()) {
+        return false;
+    }
+
+    LOG_INFO(Frontend, "Lossless Scaling overlay is active; deactivating");
+    if (!SendToggleHotkey(nullptr)) {
+        return false;
+    }
+
+    constexpr int poll_interval_ms = 15;
+    int waited_ms = 0;
+    while (waited_ms < wait_timeout_ms && IsScalingActive()) {
+        Sleep(poll_interval_ms);
+        waited_ms += poll_interval_ms;
+    }
+
+    if (IsScalingActive()) {
+        LOG_WARNING(Frontend,
+                    "Lossless Scaling overlay still visible after {} ms deactivate wait",
+                    waited_ms);
+    } else {
+        LOG_INFO(Frontend, "Lossless Scaling overlay deactivated in {} ms", waited_ms);
+    }
     return true;
 }
 

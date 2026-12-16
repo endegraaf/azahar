@@ -1,0 +1,238 @@
+// Copyright 2026 Azahar Emulator Project
+// Licensed under GPLv2 or any later version
+// Refer to the misc/licenses/gplv2.txt file included.
+
+// Built-in motion-compensated frame interpolation.
+//
+// This single source is compiled once per pass with FI_PASS defined:
+//   0 = capture   : copy the displayed sub-rect of a screen surface into our own history image
+//   1 = luma      : full-res color -> native-res luma (analysis level 0)
+//   2 = downsample: luma level N -> level N+1 (half size)
+//   3 = search    : symmetric block matching, coarse to fine, producing one vector per 8x8 block
+//   4 = smooth    : 3x3 vector-median filter of the finest motion field
+//   5 = synth     : warp both frames toward time t along the field and blend
+//
+// Motion vectors are stored in level-0 (native 3DS) pixel units, measured from the previous frame
+// to the current one, and live on the grid of the in-between frame (symmetric search). That way
+// the synthesis pass can gather from both frames without holes from forward warping.
+
+#version 450 core
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D tex_a;
+layout(set = 0, binding = 1) uniform sampler2D tex_b;
+layout(set = 0, binding = 2) uniform sampler2D tex_c;
+
+#if FI_PASS == 0 || FI_PASS == 5
+layout(set = 0, binding = 3, rgba8) uniform writeonly image2D out_image;
+#elif FI_PASS == 1 || FI_PASS == 2
+layout(set = 0, binding = 3, r32f) uniform writeonly image2D out_image;
+#else
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D out_image;
+#endif
+
+layout(push_constant, std430) uniform PushData {
+    vec4 p0;
+    vec4 p1;
+    ivec4 i0;
+    ivec4 i1;
+};
+
+const int BLOCK = 8;
+
+float Luma(vec3 rgb) {
+    return dot(rgb, vec3(0.299, 0.587, 0.114));
+}
+
+#if FI_PASS == 3
+// Sum of absolute luma differences for an 8x8 block, sampling the previous frame at -v/2 and the
+// current frame at +v/2 (v in level pixels). Bilinear sampling gives sub-pixel precision for free.
+float BlockCost(ivec2 block, vec2 v_level, vec2 inv_dims) {
+    const vec2 half_v = 0.5 * v_level;
+    const vec2 base = vec2(block * BLOCK) + 0.5;
+    float sum = 0.0;
+    for (int y = 0; y < BLOCK; ++y) {
+        for (int x = 0; x < BLOCK; ++x) {
+            const vec2 p = base + vec2(x, y);
+            const float a = texture(tex_a, (p - half_v) * inv_dims).r;
+            const float b = texture(tex_b, (p + half_v) * inv_dims).r;
+            sum += abs(a - b);
+        }
+    }
+    return sum * (1.0 / float(BLOCK * BLOCK));
+}
+#endif
+
+void main() {
+    const ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+
+#if FI_PASS == 0
+    // p0 = (u0, u1, v0, v1) source texcoord bounds, i0.xy = output size.
+    if (any(greaterThanEqual(pos, i0.xy))) {
+        return;
+    }
+    const vec2 uv = (vec2(pos) + 0.5) / vec2(i0.xy);
+    const vec2 src_uv = vec2(mix(p0.x, p0.y, uv.x), mix(p0.z, p0.w, uv.y));
+    imageStore(out_image, pos, vec4(texture(tex_a, src_uv).rgb, 1.0));
+
+#elif FI_PASS == 1
+    // i0.xy = level-0 size. Four bilinear taps approximate a box filter from the scaled image.
+    if (any(greaterThanEqual(pos, i0.xy))) {
+        return;
+    }
+    const vec2 inv = 1.0 / vec2(i0.xy);
+    const vec2 uv = (vec2(pos) + 0.5) * inv;
+    const vec2 o = 0.25 * inv;
+    const float l = Luma(texture(tex_a, uv + vec2(-o.x, -o.y)).rgb) +
+                    Luma(texture(tex_a, uv + vec2(o.x, -o.y)).rgb) +
+                    Luma(texture(tex_a, uv + vec2(-o.x, o.y)).rgb) +
+                    Luma(texture(tex_a, uv + vec2(o.x, o.y)).rgb);
+    imageStore(out_image, pos, vec4(0.25 * l));
+
+#elif FI_PASS == 2
+    // i0.xy = output (half) size. One bilinear tap at the center of each 2x2 quad.
+    if (any(greaterThanEqual(pos, i0.xy))) {
+        return;
+    }
+    const vec2 uv = (vec2(pos) + 0.5) / vec2(i0.xy);
+    imageStore(out_image, pos, vec4(texture(tex_a, uv).r));
+
+#elif FI_PASS == 3
+    // tex_a = previous luma (this level), tex_b = current luma, tex_c = parent (coarser) field.
+    // i0 = (level w, level h, field w, field h), i1 = (parent field w, parent field h, level,
+    // coarsest), p0 = (search radius, zero-motion bias, magnitude penalty, refine half-pixel).
+    if (any(greaterThanEqual(pos, i0.zw))) {
+        return;
+    }
+    const float scale = exp2(float(i1.z)); // level-0 pixels per level pixel
+    const vec2 inv_dims = 1.0 / vec2(i0.xy);
+    const int radius = int(p0.x);
+    const float zero_bias = p0.y;
+    const float mag_penalty = p0.z;
+
+    vec2 best_v = vec2(0.0);
+    float best_cost = BlockCost(pos, vec2(0.0), inv_dims) * zero_bias;
+
+    if (i1.w != 0) {
+        // Coarsest level: exhaustive integer search.
+        for (int y = -radius; y <= radius; ++y) {
+            for (int x = -radius; x <= radius; ++x) {
+                if (x == 0 && y == 0) {
+                    continue;
+                }
+                const vec2 v_level = vec2(x, y);
+                const float c = BlockCost(pos, v_level, inv_dims) + mag_penalty * length(v_level);
+                if (c < best_cost) {
+                    best_cost = c;
+                    best_v = v_level * scale;
+                }
+            }
+        }
+    } else {
+        // Candidates from the parent field: the co-located block and its 4 neighbours.
+        const vec2 center_l0 = (vec2(pos * BLOCK) + 0.5 * float(BLOCK)) * scale;
+        const ivec2 parent = ivec2(floor(center_l0 / (scale * 2.0 * float(BLOCK))));
+        const ivec2 offsets[5] =
+            ivec2[](ivec2(0, 0), ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
+        for (int i = 0; i < 5; ++i) {
+            const ivec2 q = clamp(parent + offsets[i], ivec2(0), i1.xy - 1);
+            const vec2 v = texelFetch(tex_c, q, 0).xy;
+            const vec2 v_level = v / scale;
+            const float c = BlockCost(pos, v_level, inv_dims) + mag_penalty * length(v_level);
+            if (c < best_cost) {
+                best_cost = c;
+                best_v = v;
+            }
+        }
+        // Local refinement around the best candidate.
+        const vec2 seed = best_v;
+        for (int y = -radius; y <= radius; ++y) {
+            for (int x = -radius; x <= radius; ++x) {
+                if (x == 0 && y == 0) {
+                    continue;
+                }
+                const vec2 v = seed + vec2(x, y) * scale;
+                const vec2 v_level = v / scale;
+                const float c = BlockCost(pos, v_level, inv_dims) + mag_penalty * length(v_level);
+                if (c < best_cost) {
+                    best_cost = c;
+                    best_v = v;
+                }
+            }
+        }
+    }
+
+    if (p0.w > 0.5) {
+        // Half-pixel refinement (level 0 only).
+        const vec2 seed = best_v;
+        for (int y = -1; y <= 1; ++y) {
+            for (int x = -1; x <= 1; ++x) {
+                if (x == 0 && y == 0) {
+                    continue;
+                }
+                const vec2 v = seed + 0.5 * vec2(x, y) * scale;
+                const vec2 v_level = v / scale;
+                const float c = BlockCost(pos, v_level, inv_dims) + mag_penalty * length(v_level);
+                if (c < best_cost) {
+                    best_cost = c;
+                    best_v = v;
+                }
+            }
+        }
+    }
+
+    imageStore(out_image, pos, vec4(best_v, best_cost, 0.0));
+
+#elif FI_PASS == 4
+    // tex_a = finest field. i0.xy = field size. Vector median: pick the neighbour vector with the
+    // smallest summed distance to all others, which removes outliers but keeps motion edges.
+    if (any(greaterThanEqual(pos, i0.xy))) {
+        return;
+    }
+    vec4 samples[9];
+    int n = 0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            samples[n++] = texelFetch(tex_a, clamp(pos + ivec2(x, y), ivec2(0), i0.xy - 1), 0);
+        }
+    }
+    int best = 4;
+    float best_sum = 1e30;
+    for (int i = 0; i < 9; ++i) {
+        float s = 0.0;
+        for (int j = 0; j < 9; ++j) {
+            s += distance(samples[i].xy, samples[j].xy);
+        }
+        if (s < best_sum) {
+            best_sum = s;
+            best = i;
+        }
+    }
+    imageStore(out_image, pos, vec4(samples[best].xy, samples[4].z, 0.0));
+
+#elif FI_PASS == 5
+    // tex_a = previous color, tex_b = current color, tex_c = smoothed field (bilinear).
+    // i0.xy = output size, i1.xy = level-0 size, i1.zw = field size, p0.x = t in (0, 1).
+    if (any(greaterThanEqual(pos, i0.xy))) {
+        return;
+    }
+    const float t = p0.x;
+    const vec2 uv = (vec2(pos) + 0.5) / vec2(i0.xy);
+    const vec2 p_l0 = uv * vec2(i1.xy);
+    const vec2 field_uv = p_l0 / (float(BLOCK) * vec2(i1.zw));
+    const vec2 v = texture(tex_c, field_uv).xy / vec2(i1.xy); // in uv units
+
+    const vec3 a = texture(tex_a, uv - t * v).rgb;
+    const vec3 b = texture(tex_b, uv + (1.0 - t) * v).rgb;
+    const vec3 blended = mix(a, b, t);
+
+    // Where both warped samples disagree the vector is wrong (occlusion, scene cut, transparency):
+    // fall back to the temporally nearest warped sample instead of producing a ghosted blend.
+    const vec3 diff = abs(a - b);
+    const float err = max(diff.r, max(diff.g, diff.b));
+    const float w = smoothstep(p0.y, p0.z, err);
+    const vec3 nearest = t < 0.5 ? a : b;
+    imageStore(out_image, pos, vec4(mix(blended, nearest, w), 1.0));
+#endif
+}

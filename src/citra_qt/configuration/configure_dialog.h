@@ -50,6 +50,7 @@ private slots:
 
 signals:
     void LanguageChanged(const QString& locale);
+    void ApplyRequested();
 
 private:
     void SetConfiguration();

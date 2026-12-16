@@ -575,6 +575,8 @@ struct Values {
                                                           Keys::use_limit_frames_ahead_of_gpu};
     SwitchableSetting<bool> use_skip_duplicate_frames{false, Keys::use_skip_duplicate_frames};
     SwitchableSetting<bool> use_lsfg{false, "use_lsfg"};
+    // Built-in open-source motion-compensated frame interpolation (Vulkan only).
+    SwitchableSetting<bool> use_frame_interpolation{false, "use_frame_interpolation"};
     // 0 = 2x, 1 = 3x, 2 = 4x
     SwitchableSetting<u32, true> lsfg_multiplier{0, 0, 2, "lsfg_multiplier"};
     // 0 = 100%, 1 = 85%, 2 = 75%, 3 = 50%, 4 = 25%

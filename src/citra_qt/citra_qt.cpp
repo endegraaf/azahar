@@ -613,14 +613,17 @@ void GMainWindow::InitializeWidgets() {
     ls_activate_timer = new QTimer(this);
     ls_activate_timer->setSingleShot(true);
     connect(ls_activate_timer, &QTimer::timeout, this, [this] {
-        if (!emulation_running || is_closing || !Settings::values.use_lsfg.GetValue()) {
+        const bool allow_when_off = ls_allow_activation_when_setting_off;
+        ls_allow_activation_when_setting_off = false;
+        if (!emulation_running || is_closing || IsLosslessScalingSuspended() ||
+            (!Settings::values.use_lsfg.GetValue() && !allow_when_off) ||
+            QApplication::activeModalWidget() != nullptr ||
+            QApplication::activePopupWidget() != nullptr) {
             return;
         }
-        QWidget* target = ui->action_Single_Window_Mode->isChecked()
-                              ? static_cast<QWidget*>(this)
-                              : static_cast<QWidget*>(render_window);
-        if (LosslessScalingWin::SendToggleHotkey(target)) {
+        if (LosslessScalingWin::ActivateOnWindow(GetLosslessScalingTargetWindow())) {
             ls_active_for_session = true;
+            QTimer::singleShot(350, this, [this] { UpdateFrameGenIndicator(); });
         }
     });
 #endif
@@ -710,6 +713,15 @@ void GMainWindow::InitializeWidgets() {
         volume_popup->setGeometry(QRect(bottomLeft, QSize(rect.width(), rect.height())));
     });
     statusBar()->insertPermanentWidget(1, volume_button);
+
+    frame_gen_button = new QPushButton();
+    frame_gen_button->setObjectName(QStringLiteral("GraphicsAPIStatusBarButton"));
+    frame_gen_button->setFocusPolicy(Qt::NoFocus);
+    frame_gen_button->setVisible(false);
+    connect(frame_gen_button, &QPushButton::clicked, this,
+            &GMainWindow::OnFrameGenIndicatorClicked);
+    statusBar()->insertPermanentWidget(2, frame_gen_button);
+    UpdateFrameGenIndicator();
 
     statusBar()->addPermanentWidget(multiplayer_state->GetStatusText());
     statusBar()->addPermanentWidget(multiplayer_state->GetStatusIcon());
@@ -1784,6 +1796,8 @@ void GMainWindow::BootGame(const QString& filename) {
         ls_activate_timer->stop();
     }
     ls_active_for_session = false;
+    ls_resume_after_dialog = false;
+    ls_allow_activation_when_setting_off = false;
     ls_launched_this_boot = false;
     if (Settings::values.use_lsfg.GetValue()) {
         ls_launched_this_boot = LosslessScalingWin::LaunchIfNeeded(
@@ -1793,6 +1807,7 @@ void GMainWindow::BootGame(const QString& filename) {
         }
     }
 #endif
+    UpdateFrameGenIndicator();
 }
 
 void GMainWindow::ShutdownGame() {
@@ -1804,13 +1819,14 @@ void GMainWindow::ShutdownGame() {
     if (ls_activate_timer) {
         ls_activate_timer->stop();
     }
-    if (ls_active_for_session) {
-        ls_active_for_session = false;
-        if (!is_closing) {
-            LosslessScalingWin::SendToggleHotkey(nullptr);
-        }
+    ls_active_for_session = false;
+    ls_resume_after_dialog = false;
+    ls_allow_activation_when_setting_off = false;
+    if (!is_closing) {
+        LosslessScalingWin::DeactivateIfActive();
     }
 #endif
+    UpdateFrameGenIndicator();
 
     if (ui->action_Fullscreen->isChecked()) {
         HideFullscreen();
@@ -3190,6 +3206,10 @@ void GMainWindow::OnLoadState() {
 }
 
 void GMainWindow::OnConfigure() {
+#ifdef _WIN32
+    const bool old_use_lsfg = Settings::values.use_lsfg.GetValue();
+    BeginLosslessScalingConfigDialog();
+#endif
     game_list->SetDirectoryWatcherEnabled(false);
     Settings::SetConfiguringGlobal(true);
     ConfigureDialog configureDialog(this, hotkey_registry, system, gl_renderer, physical_devices,
@@ -3197,39 +3217,43 @@ void GMainWindow::OnConfigure() {
     connect(&configureDialog, &ConfigureDialog::LanguageChanged, this,
             &GMainWindow::OnLanguageChanged);
     auto old_theme = UISettings::values.theme;
-    const int old_input_profile_index = Settings::values.current_input_profile_index;
-    const auto old_input_profiles = Settings::values.input_profiles;
-    const auto old_touch_from_button_maps = Settings::values.touch_from_button_maps;
+    int old_input_profile_index = Settings::values.current_input_profile_index;
+    auto old_input_profiles = Settings::values.input_profiles;
+    auto old_touch_from_button_maps = Settings::values.touch_from_button_maps;
 #ifdef ENABLE_DISCORD_RPC
-    const bool old_discord_presence = UISettings::values.enable_discord_presence.GetValue();
+    bool old_discord_presence = UISettings::values.enable_discord_presence.GetValue();
 #endif
 #ifdef __unix__
-    const bool old_gamemode = Settings::values.enable_gamemode.GetValue();
+    bool old_gamemode = Settings::values.enable_gamemode.GetValue();
 #endif
-    auto result = configureDialog.exec();
-    game_list->SetDirectoryWatcherEnabled(true);
-    if (result == QDialog::Accepted) {
+
+    const auto apply_configuration = [&](bool refresh_game_list) {
         configureDialog.ApplyConfiguration();
         InitializeHotkeys();
         if (UISettings::values.theme != old_theme) {
             UpdateUITheme();
+            old_theme = UISettings::values.theme;
         }
 #ifdef ENABLE_DISCORD_RPC
         if (UISettings::values.enable_discord_presence.GetValue() != old_discord_presence) {
             SetDiscordEnabled(UISettings::values.enable_discord_presence.GetValue());
             discord_rpc->Update(system.IsPoweredOn());
+            old_discord_presence = UISettings::values.enable_discord_presence.GetValue();
         }
 #endif
 #ifdef __unix__
         if (Settings::values.enable_gamemode.GetValue() != old_gamemode) {
             SetGamemodeEnabled(Settings::values.enable_gamemode.GetValue());
+            old_gamemode = Settings::values.enable_gamemode.GetValue();
         }
 #endif
         if (!multiplayer_state->IsHostingPublicRoom())
             multiplayer_state->UpdateCredentials();
         emit UpdateThemedIcons();
         SyncMenuUISettings();
-        game_list->RefreshGameDirectory();
+        if (refresh_game_list) {
+            game_list->RefreshGameDirectory();
+        }
         config->Save();
         if (UISettings::values.hide_mouse && emulation_running) {
             setMouseTracking(true);
@@ -3241,11 +3265,27 @@ void GMainWindow::OnConfigure() {
         UpdateSecondaryWindowVisibility();
         UpdateBootHomeMenuState();
         UpdateStatusButtons();
+
+        old_input_profile_index = Settings::values.current_input_profile_index;
+        old_input_profiles = Settings::values.input_profiles;
+        old_touch_from_button_maps = Settings::values.touch_from_button_maps;
+    };
+
+    connect(&configureDialog, &ConfigureDialog::ApplyRequested, this,
+            [&] { apply_configuration(!emulation_running); });
+
+    auto result = configureDialog.exec();
+    game_list->SetDirectoryWatcherEnabled(true);
+    if (result == QDialog::Accepted) {
+        apply_configuration(true);
     } else {
         Settings::values.input_profiles = old_input_profiles;
         Settings::values.touch_from_button_maps = old_touch_from_button_maps;
         Settings::LoadProfile(old_input_profile_index);
     }
+#ifdef _WIN32
+    EndLosslessScalingConfigDialog(old_use_lsfg, Settings::values.use_lsfg.GetValue());
+#endif
 }
 
 void GMainWindow::OnLoadAmiibo() {
@@ -4053,6 +4093,7 @@ void GMainWindow::UpdateStatusBar() {
     emu_speed_label->setVisible(true);
     game_fps_label->setVisible(true);
     emu_frametime_label->setVisible(true);
+    UpdateFrameGenIndicator(results.system_fps);
 }
 
 void GMainWindow::UpdateBootHomeMenuState() {
@@ -4127,8 +4168,100 @@ void GMainWindow::OnIncreaseVolume() {
 }
 
 #ifdef _WIN32
-void GMainWindow::ScheduleLosslessScalingActivation() {
-    if (!emulation_running || is_closing || !Settings::values.use_lsfg.GetValue()) {
+QWidget* GMainWindow::GetLosslessScalingTargetWindow() {
+    return ui->action_Single_Window_Mode->isChecked() ? static_cast<QWidget*>(this)
+                                                      : static_cast<QWidget*>(render_window);
+}
+
+bool GMainWindow::IsLosslessScalingSuspended() const {
+    return ls_config_dialog_depth > 0 || ls_modal_window_blocked;
+}
+
+void GMainWindow::SuspendLosslessScalingForDialog() {
+    const bool had_pending_activation = ls_activate_timer && ls_activate_timer->isActive();
+    if (ls_activate_timer) {
+        ls_activate_timer->stop();
+    }
+    ls_allow_activation_when_setting_off = false;
+
+    if (!emulation_running || is_closing) {
+        return;
+    }
+
+    const bool was_scaling = LosslessScalingWin::DeactivateIfActive();
+    if (was_scaling || had_pending_activation) {
+        ls_active_for_session = false;
+        ls_resume_after_dialog = true;
+    }
+    UpdateFrameGenIndicator();
+}
+
+void GMainWindow::BeginLosslessScalingConfigDialog() {
+    ++ls_config_dialog_depth;
+    SuspendLosslessScalingForDialog();
+}
+
+void GMainWindow::EndLosslessScalingConfigDialog(bool old_use_lsfg, bool new_use_lsfg) {
+    if (ls_config_dialog_depth > 0) {
+        --ls_config_dialog_depth;
+    }
+
+    if (old_use_lsfg && !new_use_lsfg) {
+        ls_resume_after_dialog = false;
+        ls_allow_activation_when_setting_off = false;
+        ls_active_for_session = false;
+        if (ls_activate_timer) {
+            ls_activate_timer->stop();
+        }
+        LosslessScalingWin::DeactivateIfActive();
+        UpdateFrameGenIndicator();
+        return;
+    }
+
+    if (!old_use_lsfg && new_use_lsfg && emulation_running && !is_closing) {
+        ls_resume_after_dialog = false;
+        ls_launched_this_boot = LosslessScalingWin::LaunchIfNeeded(
+            QString::fromStdString(Settings::values.lsfg_exe_path.GetValue()));
+        if (ls_launched_this_boot) {
+            ls_launch_time = std::chrono::steady_clock::now();
+        }
+        if (!IsLosslessScalingSuspended()) {
+            ScheduleLosslessScalingActivation(250, false);
+        } else {
+            ls_resume_after_dialog = true;
+        }
+        return;
+    }
+
+    ResumeLosslessScalingAfterModal();
+}
+
+void GMainWindow::ResumeLosslessScalingAfterModal() {
+    if (IsLosslessScalingSuspended() || !ls_resume_after_dialog) {
+        return;
+    }
+    ls_resume_after_dialog = false;
+    if (!emulation_running || is_closing) {
+        return;
+    }
+    ScheduleLosslessScalingActivation(250, true);
+}
+
+bool GMainWindow::event(QEvent* event) {
+    if (event->type() == QEvent::WindowBlocked) {
+        ls_modal_window_blocked = true;
+        SuspendLosslessScalingForDialog();
+    } else if (event->type() == QEvent::WindowUnblocked) {
+        ls_modal_window_blocked = false;
+        ResumeLosslessScalingAfterModal();
+    }
+    return QMainWindow::event(event);
+}
+
+void GMainWindow::ScheduleLosslessScalingActivation(int min_delay_ms,
+                                                    bool allow_when_setting_off) {
+    if (!emulation_running || is_closing ||
+        (!Settings::values.use_lsfg.GetValue() && !allow_when_setting_off)) {
         return;
     }
 
@@ -4138,7 +4271,12 @@ void GMainWindow::ScheduleLosslessScalingActivation() {
         return;
     }
 
-    int delay_ms = 600;
+    if (IsLosslessScalingSuspended()) {
+        ls_resume_after_dialog = true;
+        return;
+    }
+
+    int delay_ms = min_delay_ms;
     if (ls_launched_this_boot) {
         const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                     std::chrono::steady_clock::now() - ls_launch_time)
@@ -4149,12 +4287,32 @@ void GMainWindow::ScheduleLosslessScalingActivation() {
         }
     }
 
+    ls_allow_activation_when_setting_off = allow_when_setting_off;
     LOG_INFO(Frontend, "Scheduling Lossless Scaling hotkey in {} ms", delay_ms);
     ls_activate_timer->start(delay_ms);
 }
 
 void GMainWindow::OnToggleLosslessScaling() {
-    if (!emulation_running || is_closing) {
+    if (!emulation_running || is_closing || IsLosslessScalingSuspended()) {
+        return;
+    }
+
+    if (ls_activate_timer) {
+        ls_activate_timer->stop();
+    }
+    ls_resume_after_dialog = false;
+    ls_allow_activation_when_setting_off = false;
+
+    if (LosslessScalingWin::IsScalingActive()) {
+        // Delay briefly so the Emulation menu closes cleanly before deactivating.
+        QTimer::singleShot(150, this, [this] {
+            if (is_closing) {
+                return;
+            }
+            LosslessScalingWin::DeactivateIfActive();
+            ls_active_for_session = false;
+            UpdateFrameGenIndicator();
+        });
         return;
     }
 
@@ -4164,14 +4322,14 @@ void GMainWindow::OnToggleLosslessScaling() {
 
     // Delay briefly so the Emulation menu closes and focus returns to the render window.
     QTimer::singleShot(delay_ms, this, [this] {
-        if (!emulation_running || is_closing) {
+        if (!emulation_running || is_closing || IsLosslessScalingSuspended() ||
+            QApplication::activeModalWidget() != nullptr ||
+            QApplication::activePopupWidget() != nullptr) {
             return;
         }
-        QWidget* target = ui->action_Single_Window_Mode->isChecked()
-                              ? static_cast<QWidget*>(this)
-                              : static_cast<QWidget*>(render_window);
-        if (LosslessScalingWin::SendToggleHotkey(target)) {
-            ls_active_for_session = !ls_active_for_session;
+        if (LosslessScalingWin::ActivateOnWindow(GetLosslessScalingTargetWindow())) {
+            ls_active_for_session = true;
+            QTimer::singleShot(350, this, [this] { UpdateFrameGenIndicator(); });
         }
     });
 }
@@ -4230,11 +4388,128 @@ void GMainWindow::UpdateAPIIndicator(bool update) {
 
     graphics_api_button->setText(graphics_apis[api_index]);
     graphics_api_button->setStyleSheet(style_sheet);
+    if (update) {
+        UpdateFrameGenIndicator();
+    }
+}
+
+void GMainWindow::UpdateFrameGenIndicator(double system_fps) {
+    if (!frame_gen_button) {
+        return;
+    }
+
+    if (system_fps > 0.0) {
+        last_system_fps = system_fps;
+    } else if (!emulation_running) {
+        last_system_fps = 0.0;
+    }
+
+    const bool is_vulkan = Settings::GetWorkingGraphicsAPI() == Settings::GraphicsAPI::Vulkan;
+    const bool interp_enabled = is_vulkan && Settings::values.use_frame_interpolation.GetValue();
+    const bool ls_setting_enabled = Settings::values.use_lsfg.GetValue();
+#ifdef _WIN32
+    const bool ls_scaling_active = LosslessScalingWin::IsScalingActive();
+    if (ls_scaling_active) {
+        ls_active_for_session = true;
+    }
+#else
+    const bool ls_scaling_active = false;
+#endif
+
+    if (ls_scaling_active && interp_enabled) {
+        frame_gen_button->setText(tr("LS + INTERP"));
+        frame_gen_button->setStyleSheet(
+            QStringLiteral("QPushButton { font-weight: bold; color: #e69500; }"));
+        frame_gen_button->setToolTip(
+            tr("Both Lossless Scaling and built-in frame interpolation are active. "
+               "Disable one to avoid double-interpolation artifacts. "
+               "Click to toggle Lossless Scaling."));
+        frame_gen_button->setVisible(true);
+        return;
+    }
+
+#ifdef _WIN32
+    if (ls_scaling_active) {
+        frame_gen_button->setText(tr("LS: ON"));
+        frame_gen_button->setStyleSheet(
+            QStringLiteral("QPushButton { font-weight: bold; color: #00ccdd; }"));
+        frame_gen_button->setToolTip(
+            tr("Lossless Scaling is actively scaling this window. "
+               "App FPS shows the native 3DS game rate. Click to toggle Lossless Scaling."));
+        frame_gen_button->setVisible(true);
+        return;
+    }
+#endif
+
+    if (interp_enabled) {
+        if (emulation_running && last_system_fps > 0.0) {
+            frame_gen_button->setText(tr("INTERP: %1 FPS").arg(last_system_fps, 0, 'f', 0));
+        } else {
+            frame_gen_button->setText(tr("INTERP: ON"));
+        }
+        frame_gen_button->setStyleSheet(
+            QStringLiteral("QPushButton { font-weight: bold; color: #00ccdd; }"));
+        frame_gen_button->setToolTip(
+            tr("Built-in Vulkan frame interpolation is active (filling in-between frames to "
+               "the 60 Hz VBlank rate while App FPS shows the native 3DS rate). "
+               "Click to disable."));
+        frame_gen_button->setVisible(true);
+        return;
+    }
+
+#ifdef _WIN32
+    if (ls_setting_enabled) {
+        if (emulation_running) {
+            frame_gen_button->setText(tr("LS: OFF"));
+            frame_gen_button->setStyleSheet(
+                QStringLiteral("QPushButton { font-weight: bold; color: #d4a017; }"));
+            frame_gen_button->setToolTip(
+                tr("Lossless Scaling integration is enabled, but scaling is currently off. "
+                   "Click to activate Lossless Scaling."));
+        } else {
+            frame_gen_button->setText(tr("LS: READY"));
+            frame_gen_button->setStyleSheet(
+                QStringLiteral("QPushButton { font-weight: bold; color: #d4a017; }"));
+            frame_gen_button->setToolTip(
+                tr("Lossless Scaling integration will activate automatically when a game boots."));
+        }
+        frame_gen_button->setVisible(true);
+        return;
+    }
+#elif defined(__linux__) && !defined(ANDROID)
+    if (ls_setting_enabled && is_vulkan) {
+        frame_gen_button->setText(tr("LSFG-VK"));
+        frame_gen_button->setStyleSheet(
+            QStringLiteral("QPushButton { font-weight: bold; color: #00ccdd; }"));
+        frame_gen_button->setToolTip(
+            tr("Lossless Scaling Vulkan frame generation (lsfg-vk) is enabled."));
+        frame_gen_button->setVisible(true);
+        return;
+    }
+#endif
+
+    frame_gen_button->setVisible(false);
+}
+
+void GMainWindow::OnFrameGenIndicatorClicked() {
+#ifdef _WIN32
+    if (emulation_running &&
+        (LosslessScalingWin::IsScalingActive() || Settings::values.use_lsfg.GetValue())) {
+        OnToggleLosslessScaling();
+        return;
+    }
+#endif
+    if (Settings::GetWorkingGraphicsAPI() == Settings::GraphicsAPI::Vulkan &&
+        Settings::values.use_frame_interpolation.GetValue()) {
+        Settings::values.use_frame_interpolation.SetValue(false);
+        UpdateFrameGenIndicator();
+    }
 }
 
 void GMainWindow::UpdateStatusButtons() {
     UpdateAPIIndicator();
     UpdateVolumeUI();
+    UpdateFrameGenIndicator();
 }
 
 void GMainWindow::OnMouseActivity() {
@@ -4698,12 +4973,19 @@ void GMainWindow::OnConfigurePerGame() {
 }
 
 void GMainWindow::OpenPerGameConfiguration(u64 title_id, const QString& file_name) {
+#ifdef _WIN32
+    const bool old_use_lsfg = Settings::values.use_lsfg.GetValue();
+    BeginLosslessScalingConfigDialog();
+#endif
     Settings::SetConfiguringGlobal(false);
     ConfigurePerGame dialog(this, title_id, file_name, gl_renderer, physical_devices, system);
     const auto result = dialog.exec();
 
     if (result != QDialog::Accepted) {
         Settings::RestoreGlobalState(system.IsPoweredOn());
+#ifdef _WIN32
+        EndLosslessScalingConfigDialog(old_use_lsfg, Settings::values.use_lsfg.GetValue());
+#endif
         return;
     } else if (result == QDialog::Accepted) {
         dialog.ApplyConfiguration();
@@ -4718,6 +5000,9 @@ void GMainWindow::OpenPerGameConfiguration(u64 title_id, const QString& file_nam
     }
 
     UpdateStatusButtons();
+#ifdef _WIN32
+    EndLosslessScalingConfigDialog(old_use_lsfg, Settings::values.use_lsfg.GetValue());
+#endif
 }
 
 void GMainWindow::OnMoviePlaybackCompleted() {

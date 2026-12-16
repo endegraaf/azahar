@@ -228,6 +228,7 @@ void ConfigureEnhancements::SetConfiguration() {
     ui->toggle_async_custom_loading->setChecked(Settings::values.async_custom_loading.GetValue());
     ui->disable_right_eye_render->setChecked(Settings::values.disable_right_eye_render.GetValue());
     ui->toggle_lsfg->setChecked(Settings::values.use_lsfg.GetValue());
+    ui->toggle_frame_interp->setChecked(Settings::values.use_frame_interpolation.GetValue());
     ui->toggle_lsfg_performance->setChecked(Settings::values.lsfg_performance_mode.GetValue());
 #ifdef _WIN32
     ui->lsfg_dll_path_edit->setText(QString::fromStdString(Settings::values.lsfg_exe_path.GetValue()));
@@ -335,6 +336,8 @@ void ConfigureEnhancements::ApplyConfiguration() {
                                              disable_right_eye_render);
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.use_lsfg, ui->toggle_lsfg,
                                              use_lsfg);
+    ConfigurationShared::ApplyPerGameSetting(&Settings::values.use_frame_interpolation,
+                                             ui->toggle_frame_interp, use_frame_interpolation);
 #ifdef _WIN32
     if (Settings::IsConfiguringGlobal()) {
         Settings::values.lsfg_exe_path = ui->lsfg_dll_path_edit->text().trimmed().toStdString();
@@ -368,6 +371,8 @@ void ConfigureEnhancements::SetupPerGameUI() {
         ui->disable_right_eye_render->setEnabled(
             Settings::values.disable_right_eye_render.UsingGlobal());
         ui->toggle_lsfg->setEnabled(Settings::values.use_lsfg.UsingGlobal());
+        ui->toggle_frame_interp->setEnabled(
+            Settings::values.use_frame_interpolation.UsingGlobal());
         ui->widget_lsfg_multiplier->setEnabled(Settings::values.lsfg_multiplier.UsingGlobal());
         ui->widget_lsfg_flow_scale->setEnabled(Settings::values.lsfg_flow_scale.UsingGlobal());
         ui->toggle_lsfg_performance->setEnabled(
@@ -398,6 +403,9 @@ void ConfigureEnhancements::SetupPerGameUI() {
     ConfigurationShared::SetColoredTristate(ui->disable_right_eye_render,
                                             Settings::values.disable_right_eye_render,
                                             disable_right_eye_render);
+    ConfigurationShared::SetColoredTristate(ui->toggle_frame_interp,
+                                            Settings::values.use_frame_interpolation,
+                                            use_frame_interpolation);
     ConfigurationShared::SetColoredTristate(ui->toggle_lsfg, Settings::values.use_lsfg, use_lsfg);
     ConfigurationShared::SetColoredTristate(ui->toggle_lsfg_performance,
                                             Settings::values.lsfg_performance_mode,

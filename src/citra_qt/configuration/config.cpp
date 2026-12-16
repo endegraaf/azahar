@@ -733,6 +733,7 @@ void QtConfig::ReadRendererValues() {
     ReadGlobalSetting(Settings::values.use_limit_frames_ahead_of_gpu);
     ReadGlobalSetting(Settings::values.use_skip_duplicate_frames);
     ReadGlobalSetting(Settings::values.use_lsfg);
+    ReadGlobalSetting(Settings::values.use_frame_interpolation);
     ReadGlobalSetting(Settings::values.lsfg_multiplier);
     ReadGlobalSetting(Settings::values.lsfg_flow_scale);
     ReadGlobalSetting(Settings::values.lsfg_performance_mode);
@@ -1300,6 +1301,7 @@ void QtConfig::SaveRendererValues() {
     WriteGlobalSetting(Settings::values.use_limit_frames_ahead_of_gpu);
     WriteGlobalSetting(Settings::values.use_skip_duplicate_frames);
     WriteGlobalSetting(Settings::values.use_lsfg);
+    WriteGlobalSetting(Settings::values.use_frame_interpolation);
     WriteGlobalSetting(Settings::values.lsfg_multiplier);
     WriteGlobalSetting(Settings::values.lsfg_flow_scale);
     WriteGlobalSetting(Settings::values.lsfg_performance_mode);

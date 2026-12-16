@@ -108,6 +108,7 @@ void LogSettings() {
     log_setting("Renderer_VSyncNew", values.use_vsync.GetValue());
     log_setting("Renderer_SkipDuplicateFrames", values.use_skip_duplicate_frames.GetValue());
     log_setting("Renderer_UseLSFG", values.use_lsfg.GetValue());
+    log_setting("Renderer_UseFrameInterpolation", values.use_frame_interpolation.GetValue());
     log_setting("Renderer_LSFGMultiplier", values.lsfg_multiplier.GetValue() + 2);
     log_setting("Renderer_LSFGFlowScaleIndex", values.lsfg_flow_scale.GetValue());
     log_setting("Renderer_LSFGPerformanceMode", values.lsfg_performance_mode.GetValue());
@@ -233,6 +234,7 @@ void RestoreGlobalState(bool is_powered_on) {
     values.use_vsync.SetGlobal(true);
     values.use_skip_duplicate_frames.SetGlobal(true);
     values.use_lsfg.SetGlobal(true);
+    values.use_frame_interpolation.SetGlobal(true);
     values.lsfg_multiplier.SetGlobal(true);
     values.lsfg_flow_scale.SetGlobal(true);
     values.lsfg_performance_mode.SetGlobal(true);

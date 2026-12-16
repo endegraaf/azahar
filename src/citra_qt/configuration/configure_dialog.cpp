@@ -4,6 +4,7 @@
 
 #include <map>
 #include <QListWidgetItem>
+#include <QPushButton>
 #include "citra_qt/configuration/configure_audio.h"
 #include "citra_qt/configuration/configure_camera.h"
 #include "citra_qt/configuration/configure_debug.h"
@@ -69,6 +70,9 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_, Cor
     connect(ui_tab.get(), &ConfigureUi::LanguageChanged, this, &ConfigureDialog::OnLanguageChanged);
     connect(ui->selectorList, &QListWidget::itemSelectionChanged, this,
             &ConfigureDialog::UpdateVisibleTabs);
+    if (QPushButton* apply_button = ui->buttonBox->button(QDialogButtonBox::Apply)) {
+        connect(apply_button, &QAbstractButton::clicked, this, &ConfigureDialog::ApplyRequested);
+    }
 
     adjustSize();
     ui->selectorList->setCurrentRow(0);

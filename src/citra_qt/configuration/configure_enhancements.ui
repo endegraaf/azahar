@@ -488,6 +488,25 @@
     </widget>
    </item>
    <item>
+    <widget class="QGroupBox" name="frame_interp_group">
+     <property name="title">
+      <string>Frame Interpolation (built-in, open source)</string>
+     </property>
+     <layout class="QVBoxLayout" name="verticalLayout_frame_interp">
+      <item>
+       <widget class="QCheckBox" name="toggle_frame_interp">
+        <property name="text">
+         <string>Enable built-in frame interpolation</string>
+        </property>
+        <property name="toolTip">
+         <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Generates in-between frames inside the emulator using motion estimation, so 30 FPS games are shown at a smooth 60 FPS (20 and 15 FPS games are filled in as well). No external software is needed.&lt;/p&gt;&lt;p&gt;Requires the Vulkan renderer. Adds one frame (~16 ms) of display latency. Each 3DS screen is processed separately, so the gap between screens and static HUD elements are not smeared.&lt;/p&gt;&lt;p&gt;Do not combine with Lossless Scaling.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
     <widget class="QGroupBox" name="lsfg_group">
      <property name="title">
       <string>Lossless Scaling Frame Generation (LSFG-VK)</string>

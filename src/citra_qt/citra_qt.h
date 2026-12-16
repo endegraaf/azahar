@@ -350,8 +350,15 @@ private slots:
     void OnDecreaseVolume();
     void OnIncreaseVolume();
 #ifdef _WIN32
-    void ScheduleLosslessScalingActivation();
+    void ScheduleLosslessScalingActivation(int min_delay_ms = 600,
+                                           bool allow_when_setting_off = false);
     void OnToggleLosslessScaling();
+    QWidget* GetLosslessScalingTargetWindow();
+    bool IsLosslessScalingSuspended() const;
+    void SuspendLosslessScalingForDialog();
+    void BeginLosslessScalingConfigDialog();
+    void EndLosslessScalingConfigDialog(bool old_use_lsfg, bool new_use_lsfg);
+    void ResumeLosslessScalingAfterModal();
 #endif
     void OnMute();
 #ifdef ENABLE_QT_UPDATE_CHECKER
@@ -378,6 +385,8 @@ private:
     void OpenPerGameConfiguration(u64 title_id, const QString& file_name);
     void UpdateVolumeUI();
     void UpdateAPIIndicator(bool update = false);
+    void UpdateFrameGenIndicator(double system_fps = 0.0);
+    void OnFrameGenIndicatorClicked();
     void UpdateStatusButtons();
 #ifdef __unix__
     void SetGamemodeEnabled(bool state);
@@ -404,6 +413,8 @@ private:
     QLabel* emu_frametime_label = nullptr;
     QPushButton* graphics_api_button = nullptr;
     QPushButton* volume_button = nullptr;
+    QPushButton* frame_gen_button = nullptr;
+    double last_system_fps = 0.0;
     QWidget* volume_popup = nullptr;
     QSlider* volume_slider = nullptr;
     QTimer status_bar_update_timer;
@@ -513,11 +524,18 @@ private:
     QTimer* ls_activate_timer{};
     bool ls_launched_this_boot = false;
     bool ls_active_for_session = false;
+    bool ls_resume_after_dialog = false;
+    bool ls_allow_activation_when_setting_off = false;
+    bool ls_modal_window_blocked = false;
+    int ls_config_dialog_depth = 0;
     bool is_closing = false;
     std::chrono::steady_clock::time_point ls_launch_time{};
 #endif
 
 protected:
+#ifdef _WIN32
+    bool event(QEvent* event) override;
+#endif
     void dropEvent(QDropEvent* event) override;
     void dragEnterEvent(QDragEnterEvent* event) override;
     void dragMoveEvent(QDragMoveEvent* event) override;
